@@ -20,12 +20,16 @@
       <span class="badge badge-muted" id="fake-badge" hidden>fake pipeline</span>
     </section>
 
+    <div id="nokey-banner" class="banner banner-warn" hidden>
+      <strong>No model key:</strong> drawing reading and the critic are off. Type the requirements below; planning, postprocessing and verification are deterministic and run locally.
+    </div>
+
     <form id="job-form" class="job-form">
       <div id="dropzone" class="dropzone" tabindex="0">
-        <input type="file" id="file-input" multiple accept=".pdf,.png,.jpg,.jpeg,.step,.stp,.nc,.txt" hidden>
+        <input type="file" id="file-input" multiple accept=".pdf,.png,.jpg,.jpeg,.step,.stp,.nc,.txt,.json" hidden>
         <div class="dropzone-text">
           <strong>Drop files here</strong> or <span class="link">browse</span>
-          <div class="hint">pdf, png, jpg, step, nc, txt (max 50 MB each)</div>
+          <div class="hint">pdf, png, jpg, step, nc, txt, json manifest (max 50 MB each)</div>
         </div>
       </div>
       <ul id="file-list" class="file-list"></ul>
@@ -41,7 +45,52 @@
           <button type="button" data-mode="generate" class="active">Generate</button>
           <button type="button" data-mode="audit">Audit</button>
         </div>
+        <div class="hint" id="mode-note"></div>
       </div>
+
+      <details id="manual-panel" class="manual-panel">
+        <summary>
+          <span class="manual-title">Requirements (manual)</span>
+          <span class="hint" id="manual-hint">Skip the drawing reader: enter requirements manually</span>
+        </summary>
+        <div class="manual-body">
+          <div class="manual-toolbar">
+            <button type="button" id="manual-load-example" title="Fill the form with the example pin from examples/o3201_manifest.json">Load example</button>
+            <button type="button" id="manual-clear">Clear</button>
+            <span class="hint" id="manual-status"></span>
+          </div>
+
+          <div class="manual-grid">
+            <label class="mfield span2"><span>Part name</span><input type="text" id="m-part-name" placeholder="unnamed"></label>
+            <label class="mfield"><span>Drawing ref</span><input type="text" id="m-drawing-ref"></label>
+            <label class="mfield"><span>Revision</span><input type="text" id="m-revision"></label>
+            <label class="mfield"><span>Unit</span>
+              <select id="m-unit"><option value="in" selected>in</option><option value="mm">mm</option></select>
+            </label>
+            <label class="mfield"><span>Material</span><input type="text" id="m-material" value="440C"></label>
+            <label class="mfield span2"><span>Material condition</span>
+              <select id="m-material-condition"><option value="unknown" selected>unknown</option><option value="annealed">annealed</option><option value="hardened">hardened</option></select>
+            </label>
+            <label class="mfield"><span>Stock dia</span><input type="text" inputmode="decimal" id="m-stock-dia" value="0.375"></label>
+            <label class="mfield"><span>Stock tol &plusmn;</span><input type="text" inputmode="decimal" id="m-stock-tol" value="0.0005"></label>
+            <label class="mfield"><span>Overall length</span><input type="text" inputmode="decimal" id="m-overall-length" placeholder="e.g. 5.400"></label>
+            <label class="mfield"><span>General tol</span><input type="text" id="m-general-tol" placeholder="e.g. .XXX &plusmn;.005"></label>
+          </div>
+
+          <div class="manual-features-head">
+            <span class="field-label">Features</span>
+            <span class="hint">Z0 = finished front face, +Z toward the cut-off end (Swiss convention). X values are diameters.</span>
+          </div>
+          <div class="feat-cols">
+            <span>Z start</span><span>Z end</span><span>Dia</span><span>Dia end</span><span title="Applied as +/- on the diameter and on Z start / Z end">Tol &plusmn;</span>
+          </div>
+          <div id="feature-list" class="feature-list"></div>
+          <div class="manual-toolbar">
+            <button type="button" id="feature-add">+ Add feature</button>
+            <span class="hint" id="feature-count"></span>
+          </div>
+        </div>
+      </details>
 
       <label class="field">
         <span>Machine</span>
@@ -123,6 +172,9 @@
           <div id="backplot" class="backplot"></div>
         </div>
         <div class="tab-panel" data-tab="requirements" hidden>
+          <div class="toolbar">
+            <button type="button" id="edit-manifest" hidden title="Load this manifest into the manual requirements form so you can correct it and re-run">Edit these requirements in the form</button>
+          </div>
           <div id="manifest-head" class="kv"></div>
           <table class="table" id="features-table">
             <thead><tr><th>ID</th><th>Kind</th><th>Description</th><th>Z start</th><th>Z end</th><th>Diameter</th><th>Length</th><th>Notes</th></tr></thead>

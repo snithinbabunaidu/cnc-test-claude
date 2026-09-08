@@ -12,6 +12,15 @@
     queued: "badge-neutral", running: "badge-info", waiting_for_answers: "badge-warn", done: "badge-pass", failed: "badge-fail",
   };
 
+  const FEATURE_KINDS = ["face", "od_cylinder", "shoulder", "chamfer", "groove", "neck", "flange", "taper", "radius", "thread", "knurl", "cross_hole", "axial_hole", "flat", "slot", "cutoff", "other"];
+  const FEATURE_NUM_FIELDS = ["z_start", "z_end", "diameter", "diameter_end"];
+  const DEFAULT_EXTS = [".pdf", ".png", ".jpg", ".jpeg", ".step", ".stp", ".nc", ".txt", ".json"];
+  const DRAWING_EXTS = [".pdf", ".png", ".jpg", ".jpeg", ".step", ".stp"];
+  const MODE_NOTES = {
+    generate: "Generate needs requirements: a drawing (needs a model key) or the manual form below.",
+    audit: "Audit needs an .nc file; requirements (drawing or manual form) are optional and enable the profile checks.",
+  };
+
   const state = {
     config: null,
     files: [],
@@ -22,6 +31,8 @@
     stageBlocks: new Map(),
     currentStage: null,
     listTimer: null,
+    // manifest-level fields the manual form has no inputs for (kept so a loaded manifest round-trips)
+    manualExtra: {},
   };
 
   // ------------------------------------------------------------------ helpers
@@ -109,6 +120,13 @@
     setBadge($("#model-badge"), `model: ${c.model}`, "badge-muted");
     setBadge($("#key-badge"), c.api_key_configured ? "API key configured" : "API key missing", c.api_key_configured ? "badge-pass" : "badge-fail");
     $("#fake-badge").hidden = !c.fake_pipeline;
+    // Without a model key the drawing reader cannot run: say so and open the manual form.
+    const hasKey = !!c.api_key_configured;
+    $("#nokey-banner").hidden = hasKey;
+    $("#manual-panel").open = !hasKey;
+    $("#manual-hint").textContent = hasKey
+      ? "Skip the drawing reader: enter requirements manually"
+      : "No model key: type the part requirements here";
     const sel = $("#machine-select");
     sel.innerHTML = "";
     const ids = c.machine_ids && c.machine_ids.length ? c.machine_ids : [c.default_machine_id || "star_sv32jii_fanuc18itb"];
@@ -129,7 +147,7 @@
   }
 
   function addFiles(list) {
-    const allowed = (state.config && state.config.allowed_extensions) || [".pdf", ".png", ".jpg", ".jpeg", ".step", ".stp", ".nc", ".txt"];
+    const allowed = (state.config && state.config.allowed_extensions) || DEFAULT_EXTS;
     const err = $("#form-error");
     err.hidden = true;
     for (const f of list) {
@@ -154,15 +172,41 @@
     $$("#mode-toggle button").forEach((b) => b.addEventListener("click", () => {
       state.mode = b.dataset.mode;
       $$("#mode-toggle button").forEach((x) => x.classList.toggle("active", x === b));
+      $("#mode-note").textContent = MODE_NOTES[state.mode] || "";
     }));
+    $("#mode-note").textContent = MODE_NOTES[state.mode];
 
     $("#job-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const err = $("#form-error");
       err.hidden = true;
-      if (!state.files.length) { err.textContent = "Add at least one file."; err.hidden = false; return; }
+      const fail = (msg) => { err.textContent = msg; err.hidden = false; };
+
+      // Manual requirements -> manifest.json (only when at least one feature is present).
+      let manifestBlob = null;
+      if (manualFeatureCount() > 0) {
+        let manifest;
+        try { manifest = buildManualManifest(); } catch (ex) { $("#manual-panel").open = true; return fail(ex.message); }
+        if (state.files.some((f) => f.name.toLowerCase() === "manifest.json")) {
+          return fail("You attached a manifest.json and also filled the manual form. Remove one of them.");
+        }
+        manifestBlob = new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" });
+      }
+
+      const extOf = (f) => (f.name.includes(".") ? "." + f.name.split(".").pop().toLowerCase() : "");
+      const hasNc = state.files.some((f) => extOf(f) === ".nc");
+      const hasReq = !!manifestBlob || state.files.some((f) => extOf(f) === ".json" || DRAWING_EXTS.includes(extOf(f)));
+      if (state.mode === "audit" && !hasNc) return fail("Audit needs an .nc file.");
+      if (state.mode === "generate" && !hasReq) {
+        return fail(state.config && state.config.api_key_configured
+          ? "Generate needs requirements: upload a drawing or fill the manual form."
+          : "Generate needs requirements: no model key is configured, so fill the manual form (or upload a manifest.json).");
+      }
+      if (!state.files.length && !manifestBlob) return fail("Add at least one file or fill the manual requirements form.");
+
       const fd = new FormData();
       state.files.forEach((f) => fd.append("files", f, f.name));
+      if (manifestBlob) fd.append("files", manifestBlob, "manifest.json");
       fd.append("notes", $("#notes").value);
       fd.append("machine_id", $("#machine-select").value);
       fd.append("mode", state.mode);
@@ -181,6 +225,204 @@
         btn.disabled = false;
       }
     });
+  }
+
+  // ------------------------------------------------------------------ manual requirements
+  function parseNum(raw, label) {
+    const s = String(raw === null || raw === undefined ? "" : raw).trim();
+    if (s === "") return null;
+    const v = Number(s);
+    if (!Number.isFinite(v)) throw new Error(`${label}: "${s}" is not a number`);
+    return v;
+  }
+
+  function userDim(value, tol, unit) {
+    const t = Math.abs(tol || 0);
+    return { value, plus: t, minus: t, unit: unit || "in", source: "user", confidence: 1.0 };
+  }
+
+  function manualFeatureCount() {
+    return $$("#feature-list .feat").length;
+  }
+
+  function renumberFeatures() {
+    const rows = $$("#feature-list .feat");
+    rows.forEach((r, i) => {
+      $(".feat-id", r).textContent = `F${i + 1}`;
+      $(".feat-up", r).disabled = i === 0;
+      $(".feat-down", r).disabled = i === rows.length - 1;
+    });
+    const n = rows.length;
+    $("#feature-count").textContent = n ? `${n} feature${n === 1 ? "" : "s"} -> manifest.json is attached on Start job` : "No features yet. The form is ignored until you add one.";
+  }
+
+  function featureRow(data) {
+    data = data || {};
+    const row = el("div", { class: "feat" });
+    // Feature fields the form has no inputs for (length, angle, radius, notes, ...) ride along untouched.
+    row._extra = data._extra || {};
+    const kind = el("select", { class: "feat-kind", title: "Feature kind" });
+    FEATURE_KINDS.forEach((k) => kind.appendChild(el("option", { value: k, text: k })));
+    kind.value = FEATURE_KINDS.includes(data.kind) ? data.kind : "od_cylinder";
+    const desc = el("input", { type: "text", class: "feat-desc", placeholder: "description" });
+    desc.value = data.description || "";
+    const nums = el("div", { class: "feat-nums" });
+    FEATURE_NUM_FIELDS.concat(["tol"]).forEach((f) => {
+      const inp = el("input", { type: "text", inputmode: "decimal", class: "feat-num", "data-field": f, placeholder: f === "tol" ? "0" : "-" });
+      const v = data[f];
+      inp.value = v === null || v === undefined ? "" : String(v);
+      nums.appendChild(inp);
+    });
+    const move = (dir) => {
+      const sib = dir < 0 ? row.previousElementSibling : row.nextElementSibling;
+      if (!sib) return;
+      if (dir < 0) sib.before(row); else sib.after(row);
+      renumberFeatures();
+    };
+    row.appendChild(el("div", { class: "feat-head" }, [
+      el("span", { class: "feat-id mono" }),
+      kind,
+      el("button", { type: "button", class: "feat-btn feat-up", title: "Move up", text: "▲", onclick: () => move(-1) }),
+      el("button", { type: "button", class: "feat-btn feat-down", title: "Move down", text: "▼", onclick: () => move(1) }),
+      el("button", { type: "button", class: "feat-btn feat-del", title: "Remove", text: "×", onclick: () => { row.remove(); renumberFeatures(); } }),
+    ]));
+    row.appendChild(desc);
+    row.appendChild(nums);
+    return row;
+  }
+
+  function addFeature(data) {
+    const row = featureRow(data);
+    $("#feature-list").appendChild(row);
+    renumberFeatures();
+    return row;
+  }
+
+  function clearManualForm() {
+    $("#m-part-name").value = "";
+    $("#m-drawing-ref").value = "";
+    $("#m-revision").value = "";
+    $("#m-unit").value = "in";
+    $("#m-material").value = "440C";
+    $("#m-material-condition").value = "unknown";
+    $("#m-stock-dia").value = "0.375";
+    $("#m-stock-tol").value = "0.0005";
+    $("#m-overall-length").value = "";
+    $("#m-general-tol").value = "";
+    $("#feature-list").innerHTML = "";
+    state.manualExtra = {};
+    renumberFeatures();
+    $("#manual-status").textContent = "";
+  }
+
+  /** Read the manual panel into a RequirementsManifest-shaped object. Throws on bad numbers. */
+  function buildManualManifest() {
+    const unit = $("#m-unit").value === "mm" ? "mm" : "in";
+    const stockDia = parseNum($("#m-stock-dia").value, "Stock dia");
+    const stockTol = parseNum($("#m-stock-tol").value, "Stock tol") || 0;
+    const overall = parseNum($("#m-overall-length").value, "Overall length");
+    const generalTol = $("#m-general-tol").value.trim();
+    const extra = state.manualExtra || {};
+    const features = $$("#feature-list .feat").map((row) => {
+      const id = $(".feat-id", row).textContent;
+      const feat = { id, kind: $(".feat-kind", row).value, description: $(".feat-desc", row).value.trim() };
+      const get = (f) => $(`.feat-num[data-field="${f}"]`, row).value;
+      const tol = parseNum(get("tol"), `${id} tol`) || 0;
+      FEATURE_NUM_FIELDS.forEach((f) => {
+        const v = parseNum(get(f), `${id} ${f}`);
+        if (v !== null) feat[f] = userDim(v, tol, unit);
+      });
+      Object.entries(row._extra || {}).forEach(([k, v]) => { if (!(k in feat)) feat[k] = v; });
+      return feat;
+    });
+    const m = {
+      part_name: $("#m-part-name").value.trim() || "unnamed",
+      drawing_ref: $("#m-drawing-ref").value.trim(),
+      revision: $("#m-revision").value.trim(),
+      unit,
+      material: $("#m-material").value.trim(),
+      material_condition: $("#m-material-condition").value,
+      stock_diameter: stockDia === null ? null : userDim(stockDia, stockTol, unit),
+      overall_length: overall === null ? null : userDim(overall, extra.overall_length_tol || 0, unit),
+      general_tolerance: generalTol || null,
+      features,
+      notes: Array.isArray(extra.notes) ? extra.notes : [],
+      questions: [],
+      extraction_notes: Array.isArray(extra.extraction_notes) ? extra.extraction_notes : [],
+    };
+    return m;
+  }
+
+  /** Fill the manual panel from a RequirementsManifest (example file or a job result). */
+  function loadManifestIntoForm(m, label) {
+    if (!m || typeof m !== "object") return;
+    clearManualForm();
+    const dimVal = (d) => (d && typeof d.value === "number" ? d.value : "");
+    const dimTol = (d) => (d ? Math.max(Math.abs(d.plus || 0), Math.abs(d.minus || 0)) : 0);
+    $("#m-part-name").value = m.part_name && m.part_name !== "unnamed" ? m.part_name : "";
+    $("#m-drawing-ref").value = m.drawing_ref || "";
+    $("#m-revision").value = m.revision || "";
+    $("#m-unit").value = m.unit === "mm" ? "mm" : "in";
+    $("#m-material").value = m.material || "";
+    $("#m-material-condition").value = ["unknown", "annealed", "hardened"].includes(m.material_condition) ? m.material_condition : "unknown";
+    $("#m-stock-dia").value = String(dimVal(m.stock_diameter));
+    $("#m-stock-tol").value = m.stock_diameter ? String(dimTol(m.stock_diameter)) : "";
+    $("#m-overall-length").value = String(dimVal(m.overall_length));
+    $("#m-general-tol").value = m.general_tolerance || "";
+    state.manualExtra = {
+      notes: m.notes || [],
+      extraction_notes: m.extraction_notes || [],
+      overall_length_tol: m.overall_length ? dimTol(m.overall_length) : 0,
+    };
+    (m.features || []).forEach((f) => {
+      const data = { kind: f.kind, description: f.description || "" };
+      let tol = 0;
+      FEATURE_NUM_FIELDS.forEach((k) => {
+        data[k] = dimVal(f[k]);
+        tol = Math.max(tol, dimTol(f[k]));
+      });
+      data.tol = tol || "";
+      const extra = {};
+      Object.entries(f).forEach(([k, v]) => {
+        if (["id", "kind", "description", "z_start", "z_end", "diameter", "diameter_end"].includes(k)) return;
+        if (v === null || v === undefined) return;
+        if (Array.isArray(v) && !v.length) return;
+        extra[k] = v;
+      });
+      data._extra = extra;
+      addFeature(data);
+    });
+    $("#manual-panel").open = true;
+    $("#manual-status").textContent = label || "";
+  }
+
+  async function loadExample() {
+    const btn = $("#manual-load-example");
+    btn.disabled = true;
+    try {
+      const m = await api("/examples/o3201_manifest.json");
+      loadManifestIntoForm(m, "loaded examples/o3201_manifest.json");
+    } catch (e) {
+      $("#manual-status").textContent = `could not load example: ${e.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function initManualPanel() {
+    $("#manual-load-example").addEventListener("click", loadExample);
+    $("#manual-clear").addEventListener("click", clearManualForm);
+    $("#feature-add").addEventListener("click", () => {
+      const row = addFeature({ kind: "od_cylinder" });
+      $(".feat-desc", row).focus();
+    });
+    $("#edit-manifest").addEventListener("click", () => {
+      const m = state.job && state.job.result && state.job.result.manifest;
+      if (!m) return;
+      loadManifestIntoForm(m, `loaded from job ${state.jobId}; edit and Start job to re-run`);
+      $("#manual-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    renumberFeatures();
   }
 
   // ------------------------------------------------------------------ job list
@@ -441,6 +683,7 @@
 
     // Requirements
     const m = r.manifest || null;
+    $("#edit-manifest").hidden = !m;
     const mh = $("#manifest-head");
     mh.innerHTML = "";
     if (m) {
@@ -523,6 +766,7 @@
   async function boot() {
     initTheme();
     initForm();
+    initManualPanel();
     initResultPanel();
     await loadConfig();
     await loadJobList();

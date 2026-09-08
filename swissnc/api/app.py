@@ -24,8 +24,12 @@ ROOT = Path(__file__).resolve().parents[2]
 FRONTEND_DIR = ROOT / "frontend"
 MACHINES_DIR = ROOT / "machines"
 DATA_DIR = ROOT / "data" / "jobs"
+EXAMPLES_DIR = ROOT / "examples"
 
-ALLOWED_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".step", ".stp", ".nc", ".txt"}
+# .json is accepted so the UI can attach a RequirementsManifest (manifest.json) typed
+# in the manual requirements form, or an existing manifest dropped by the user.
+ALLOWED_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".step", ".stp", ".nc", ".txt", ".json"}
+EXAMPLE_EXT = {".json", ".nc"}
 MAX_FILE_BYTES = 50 * 1024 * 1024
 UPLOAD_CHUNK = 1024 * 1024
 MODES = ("generate", "audit")
@@ -77,6 +81,33 @@ def create_app(store: Optional[JobStore] = None) -> FastAPI:
             "allowed_extensions": sorted(ALLOWED_EXT),
             "max_file_bytes": MAX_FILE_BYTES,
         }
+
+    # -- examples (read-only) ---------------------------------------------------
+    @api.get("/examples")
+    def list_examples():
+        if not EXAMPLES_DIR.is_dir():
+            return []
+        return sorted(p.name for p in EXAMPLES_DIR.iterdir() if p.is_file() and p.suffix.lower() in EXAMPLE_EXT)
+
+    @api.get("/examples/{name}")
+    def get_example(name: str):
+        # Only plain basenames, only *.json / *.nc, only from examples/.
+        if name != Path(name).name or name.startswith(".") or Path(name).suffix.lower() not in EXAMPLE_EXT:
+            raise HTTPException(404, "example not found")
+        path = (EXAMPLES_DIR / name).resolve()
+        try:
+            path.relative_to(EXAMPLES_DIR.resolve())
+        except ValueError:
+            raise HTTPException(404, "example not found")
+        if not path.is_file():
+            raise HTTPException(404, "example not found")
+        text = path.read_text(encoding="utf-8")
+        if path.suffix.lower() == ".json":
+            try:
+                return JSONResponse(json.loads(text))
+            except json.JSONDecodeError as e:
+                raise HTTPException(500, f"example is not valid JSON: {e}")
+        return PlainTextResponse(text)
 
     # -- jobs -----------------------------------------------------------------
     @api.get("/jobs")
