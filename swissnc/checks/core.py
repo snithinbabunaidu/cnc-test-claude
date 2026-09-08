@@ -217,13 +217,29 @@ def check_guide_bushing_support(res: InterpretResult, sim: SimResult, machine: d
 
 # ----------------------------------------------------------------------------- geometry vs requirements
 def check_profile(sim: SimResult, manifest: RequirementsManifest | None, default_tol: float = 0.001,
-                  corner_exclusion: float = 0.010) -> CheckResult:
+                  corner_exclusion: float = 0.010, unfulfilled: set[str] | None = None) -> CheckResult:
+    """unfulfilled: feature ids the plan declared it will not make; their z ranges are reported,
+    not judged, and the target profile is rebuilt without them (material held at the neighbour)."""
+    unfulfilled = set(unfulfilled or ())
     if manifest is None or not manifest.turned_profile():
         return CheckResult(id="profile", title="Finished profile versus requirements", status=Status.UNKNOWN,
                            summary="no requirements manifest with a turned profile", findings=[])
-    target = manifest.turned_profile()
+    if unfulfilled:
+        kept = RequirementsManifest(features=[f for f in manifest.features if f.id not in unfulfilled])
+        target = kept.turned_profile()
+        skipped_ranges = [(f.z_start.value, f.z_end.value, f.id) for f in manifest.features
+                          if f.id in unfulfilled and f.z_start and f.z_end]
+    else:
+        target = manifest.turned_profile()
+        skipped_ranges = []
+    if not target:
+        return CheckResult(id="profile", title="Finished profile versus requirements", status=Status.UNKNOWN,
+                           summary="no turned profile left after removing unfulfilled features", findings=[])
     devs = compare_profile(sim, target, step=0.002)
+    devs = [d for d in devs if not any(min(z0, z1) - 1e-9 <= d.z <= max(z0, z1) + 1e-9 for z0, z1, _ in skipped_ranges)]
     findings = []
+    for z0, z1, fid in skipped_ranges:
+        findings.append(Finding(block=None, severity="info", message=f"feature {fid} (Z{z0:.3f}..Z{z1:.3f}) declared unfulfilled by the plan: not judged here"))
     # per-feature tolerance lookup
     tol_at = []
     for f in manifest.features:
@@ -236,6 +252,7 @@ def check_profile(sim: SimResult, manifest: RequirementsManifest | None, default
     corner_zone = corner_exclusion
     steps = [target[k][0] for k in range(len(target) - 1)
              if abs(target[k][0] - target[k + 1][0]) < 1e-9 and abs(target[k][1] - target[k + 1][1]) > 1e-9]
+    steps = [zs for zs in steps if not any(min(z0, z1) - 1e-9 <= zs <= max(z0, z1) + 1e-9 for z0, z1, _ in skipped_ranges)]
     corner_notes = 0
     worst = 0.0
     reported = set()
@@ -324,9 +341,11 @@ def _feature_realized(sim: SimResult, f, tol_default: float = 0.001) -> bool:
     return all(abs(d.dev) <= tol + 1e-9 for d in inner)
 
 
-def check_feature_coverage(manifest: RequirementsManifest | None, covered_ids: set[str] | None, sim: SimResult | None = None) -> CheckResult:
+def check_feature_coverage(manifest: RequirementsManifest | None, covered_ids: set[str] | None, sim: SimResult | None = None,
+                           unfulfilled: dict[str, str] | None = None) -> CheckResult:
     if manifest is None:
         return CheckResult(id="coverage", title="Feature coverage", status=Status.UNKNOWN, summary="no manifest")
+    unfulfilled = dict(unfulfilled or {})
     covered = set(covered_ids or set())
     if sim is not None:
         for f in manifest.features:
@@ -340,10 +359,19 @@ def check_feature_coverage(manifest: RequirementsManifest | None, covered_ids: s
                 if sim.radius_at(z0 - 0.002) < 1e-6 and sim.radius_at(z0 + 0.002) > 0:
                     covered.add(f.id)
     missing = [f for f in manifest.features if f.id not in covered]
-    findings = [Finding(block=None, message=f"feature {f.id} ({f.kind.value}: {f.description}) has no operation in this program") for f in missing]
+    findings = []
+    for f in missing:
+        if f.id in unfulfilled:
+            findings.append(Finding(block=None, message=f"feature {f.id} ({f.kind.value}: {f.description}) NOT MADE by this program: {unfulfilled[f.id]}",
+                                    data={"declared": True}))
+        else:
+            findings.append(Finding(block=None, message=f"feature {f.id} ({f.kind.value}: {f.description}) has no operation in this program"))
     st = Status.FAIL if findings else Status.PASS
-    return CheckResult(id="coverage", title="Feature coverage", status=st,
-                       summary=f"{len(manifest.features) - len(missing)}/{len(manifest.features)} features covered", findings=findings)
+    declared = sum(1 for f in missing if f.id in unfulfilled)
+    summary = f"{len(manifest.features) - len(missing)}/{len(manifest.features)} features covered"
+    if declared:
+        summary += f"; {declared} declared unfulfilled (second operation or other tool)"
+    return CheckResult(id="coverage", title="Feature coverage", status=st, summary=summary, findings=findings)
 
 
 def check_requirements_quality(manifest: RequirementsManifest | None) -> CheckResult:

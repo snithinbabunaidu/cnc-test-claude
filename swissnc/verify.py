@@ -52,7 +52,7 @@ def sha256_text(s: str) -> str:
 def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_id: str = "star_sv32jii_fanuc18itb",
                    setup_id: str = "default", stock_diameter: float | None = None, stock_front_z: float | None = None,
                    covered_feature_ids: set[str] | None = None, title: str = "",
-                   assume_start_at_reference: bool = False) -> VerificationReport:
+                   assume_start_at_reference: bool = False, unfulfilled: dict[str, str] | None = None) -> VerificationReport:
     """assume_start_at_reference: for programs we generate, the wrapper leaves the axes at the
     setup's reference position, so the first move is verifiable. For foreign programs the
     start position stays UNKNOWN unless the caller asserts it."""
@@ -92,12 +92,17 @@ def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_
         C.check_spindle_feed(res, machine),
         C.check_rapid_collisions(sim),
         C.check_guide_bushing_support(res, sim, machine, stock.radius),
-        C.check_profile(sim, manifest),
-        C.check_feature_coverage(manifest, covered_feature_ids, sim),
+        C.check_profile(sim, manifest, unfulfilled=set(unfulfilled or ())),
+        C.check_feature_coverage(manifest, covered_feature_ids, sim, unfulfilled=unfulfilled),
         C.check_requirements_quality(manifest),
         C.check_rpm_at_diameter(res, machine, material),
     ]
-    target = manifest.turned_profile() if manifest else None
+    target = None
+    if manifest:
+        if unfulfilled:
+            target = RequirementsManifest(features=[f for f in manifest.features if f.id not in unfulfilled]).turned_profile()
+        else:
+            target = manifest.turned_profile()
     rep = VerificationReport(
         nc_sha256=sha256_text(nc_text),
         manifest_sha256=sha256_text(manifest.model_dump_json()) if manifest else "",

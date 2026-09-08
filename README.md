@@ -35,6 +35,11 @@ set ANTHROPIC_API_KEY=sk-ant-...  # the model key; swap it for the shop's own ke
 python run_server.py              # http://127.0.0.1:8765
 ```
 
+**No key? It still works.** Without `ANTHROPIC_API_KEY` the drawing reader and the critic are off;
+you type the requirements into the form (or upload a `manifest.json`), a deterministic planner builds
+the operations, and the same postprocessor and verifier run locally. `docs/HOW_TO_USE.md` walks
+through it.
+
 Model selection: `SWISSNC_MODEL` (default `claude-fable-5-1`). The CTO can point it at any
 Claude model id, or at their own key, without touching code.
 
@@ -75,6 +80,7 @@ confirmation and a first-article measurement. See `docs/VERIFICATION_MODEL.md`.
 
 ## Documents
 
+- `docs/HOW_TO_USE.md` - for the machinist: install, generate, audit, read the report.
 - `docs/ARCHITECTURE.md` - how the pieces fit and why.
 - `docs/VERIFICATION_MODEL.md` - exactly what the simulator models, its assumptions, and the mutation tests.
 - `docs/O3201_REVIEW.md` - the verifier's verdict on the supplied program, block by block.
