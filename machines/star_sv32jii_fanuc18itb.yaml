@@ -1,0 +1,109 @@
+# Machine profile: Star SV-32JII Swiss-type automatic lathe with FANUC 18i-TB.
+#
+# This is a MODEL of the machine, not the machine. Fields marked `verified: false`
+# come from public documents for the SV family (mostly the Star SV-20 / FANUC 16-TC
+# operation manual and the SV-32JII spec sheet) or are assumptions, and must be
+# confirmed against the shop's own manual and parameter sheet before the release
+# gate is trusted for production. Provenance: docs/MACHINE_PROFILE_SOURCES.md
+id: star_sv32jii_fanuc18itb
+display_name: Star SV-32JII / FANUC 18i-TB (HEAD1 main spindle, gang OD turning)
+units: inch
+diameter_programming: true
+g_code_system: A          # X/Z absolute, U/W incremental; G90/G91 are cycles, not abs/inc (FANUC B-63524EN Table 3)
+verified: false
+
+# Swiss geometry conventions used by the verifier (Star: G120 Z0 = material front face; +Z1 feeds the bar out)
+z_zero: finished front face (Star G120 Z0)
+z_positive_direction: toward guide bushing (into the bar)
+guide_bushing: true
+tool_to_bushing_gap: 0.10   # in, cutting point to bushing face (setup dependent, verified: false)
+bushing_support_policy: warn  # warn | strict : does re-entering a turned section into the bushing block release?
+rapid_mode: linear          # FANUC parameter 1401#1 LRP: 0 = per-axis (non-linear), 1 = linear. UNVERIFIED on this machine
+contact_tolerance: 0.0002
+
+spindle_max_rpm: 7000       # SV-32JII spec sheet 2007.11: main spindle 7,000 min-1 (verified: false for this serial)
+max_bar_diameter: 1.26      # 32 mm
+headstock_stroke: 12.2      # 310 mm standard (300 mm with bar gripping unit)
+
+g71_type2_supported: unknown   # FANUC 16i/18i documents Type II; whether the option is installed here is unknown
+arc_direction_flip: false
+
+# Two-path control: Star SV programs are HEAD1 (X, A, Z1, C) and HEAD2 (Y, B, E, Z2, C2)
+# files with the same O number; wait codes M200-M999 must appear in both. The generator
+# emits the HEAD1 machining section only; the shop's proven wrapper supplies G120, collet,
+# cut-off, pick-off and waits. See templates/star_head1_wrapper.nc
+paths: 2
+program_scope: head1_machining_section
+
+# Tool call format: Star gang tools are T100..T900 (station), wear offset applied with T01..T09
+# in a motion block, T00 cancels. FANUC-style T0101 is NOT the Star convention (verified: false for JII).
+tool_code_format: star_gang
+
+# G codes the verifier treats as permitted. Codes the interpreter cannot model are UNSUPPORTED regardless.
+g_codes_allowed: [0, 1, 2, 3, 4, 18, 20, 21, 28, 40, 41, 42, 50, 70, 71, 72, 74, 75, 76, 80, 96, 97, 98, 99, 120, 121]
+
+# M code semantics on this control (Star SV-20 HEAD1 table, applied to the SV-32JII: verified false).
+# effect values the interpreter understands: spindle_cw, spindle_ccw, spindle_stop, coolant_on,
+# coolant_off, program_end, program_stop, wait, note. Anything not listed is UNSUPPORTED.
+m_codes:
+  0:   {name: program stop, effect: program_stop}
+  1:   {name: optional stop, effect: program_stop}
+  2:   {name: program end, effect: program_end}
+  30:  {name: program end and rewind, effect: program_end}
+  3:   {name: main spindle CW, effect: spindle_cw}
+  4:   {name: main spindle CCW, effect: spindle_ccw}
+  5:   {name: main spindle stop, effect: spindle_stop}
+  8:   {name: C-axis ON (NOT coolant on Star SV), effect: note, warn: "M08 is C-axis ON on Star SV; coolant is M25"}
+  9:   {name: C-axis OFF (NOT coolant off on Star SV), effect: note, warn: "M09 is C-axis OFF on Star SV; coolant off is M26"}
+  10:  {name: main collet close, effect: note}
+  11:  {name: main collet open, effect: note}
+  20:  {name: one cycle stop, effect: note}
+  25:  {name: coolant ON, effect: coolant_on}
+  26:  {name: coolant OFF, effect: coolant_off}
+  27:  {name: broken cut-off tool detection ON, effect: note}
+  40:  {name: Z1-Z2 synchronous control ON (wait), effect: wait}
+  41:  {name: Z1-Z2 synchronous control OFF (wait), effect: wait}
+  68:  {name: Z1 torque limit ON, effect: note}
+  69:  {name: Z1 torque limit OFF, effect: note}
+  80:  {name: barstock absence detection, effect: note}
+  81:  {name: special block skip release, effect: note}
+  82:  {name: main/sub spindle synchronous rotation ON (wait), effect: wait}
+  83:  {name: main/sub spindle synchronous rotation OFF (wait), effect: wait}
+  131: {name: use turret on HEAD1 (wait), effect: wait}
+  132: {name: use turret on HEAD2 (wait), effect: wait}
+  98:  {name: subprogram call, effect: note}
+  99:  {name: subprogram end, effect: note}
+wait_m_code_range: [200, 999]
+coolant_on_m: 25
+coolant_off_m: 26
+
+# Material envelopes: placeholders until the shop supplies qualified data for the actual bar condition.
+materials:
+  "440c annealed":
+    sfm_range: [150, 350]     # secondary sources: 150-200 m/min annealed with carbide; Star SUS table 40-100 m/min
+    feed_ipr_range: [0.001, 0.006]
+    verified: false
+  "440c hardened":
+    sfm_range: [80, 200]
+    feed_ipr_range: [0.0005, 0.003]
+    verified: false
+
+setups:
+  default:
+    description: 0.375 in precision ground 440C bar, one OD turning tool on the gang post (station 1)
+    stock_diameter: 0.375
+    stock_tolerance: 0.0005
+    stock_front_z: -0.030        # raw bar protrudes 0.030 in front of Z0 before facing (assumed)
+    modeled_bar_length: 8.0
+    lead_in: 0.020               # tangential lead-in for profile passes
+    reference_position_work_coords: {x_dia: 0.800, z: -0.250}   # safe start position in work coords (verified: false)
+    tools:
+      - number: 1
+        id: "1"
+        name: 35 deg OD turning insert, 0.008 nose radius, 5/8 shank, gang station 1
+        type: od_turning
+        nose_radius: 0.008
+        lead_angle_deg: 93        # assumed 93 deg holder (verified: false)
+        included_angle_deg: 35
+        edge_length: 0.35
+        holder: {dz_min: -1.2, dz_max: -0.28, dr_min: 0.06, dr_max: 0.8}

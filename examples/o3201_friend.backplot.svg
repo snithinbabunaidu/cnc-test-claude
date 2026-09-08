@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 240" width="100%" style="background:#0f1115;font-family:ui-monospace,monospace;font-size:11px">
+<text x="40" y="18" fill="#c8ccd4">star_sv32jii_fanuc18itb backplot</text>
+<path d="M93.51,120.00 L1436.23,120.00 L1436.23,86.67 L93.51,86.67 L93.51,120.00 Z" fill="none" stroke="#3a3f4b" stroke-dasharray="4 3"/>
+<path d="M93.51,120.00 L1436.23,120.00 L1436.23,153.33 L93.51,153.33 L93.51,120.00 Z" fill="none" stroke="#3a3f4b" stroke-dasharray="4 3"/>
+<path d="M876.23,104.56 L876.23,104.44 L876.23,101.69 L876.23,99.11 L950.81,99.11 L950.84,99.11 L951.02,99.09 L951.19,99.05 L951.36,98.98 L951.52,98.90 L951.66,98.79 L951.79,98.66 L951.83,98.61 L951.83,98.61 L951.96,98.48 L952.07,98.33 L952.16,98.17 L952.23,98.00 L952.28,97.81 L952.29,97.78 L953.36,97.78 L953.94,98.56 L954.05,98.71 L954.19,98.83 L954.34,98.93 L954.50,99.01 L954.67,99.07 L954.85,99.10 L954.99,99.11 L1000.14,99.11 L1000.17,99.11 L1000.35,99.09 L1000.52,99.05 L1000.69,98.98 L1000.85,98.90 L1000.99,98.79 L1001.12,98.66 L1001.15,98.61 L1001.16,98.61 L1001.29,98.48 L1001.40,98.33 L1001.49,98.17 L1001.56,98.00 L1001.61,97.81 L1001.64,97.63 L1001.64,97.51 L1001.64,97.44 L1001.53,95.15 L1001.56,95.06 L1001.61,94.88 L1001.64,94.69 L1001.64,94.58 L1001.64,94.50 L1001.50,91.66 L1001.56,91.51 L1001.61,91.32 L1001.64,91.14 L1001.64,91.02 L1001.64,90.95 L1001.50,88.10 L1001.56,87.95 L1001.61,87.77 L1001.64,87.58 L1001.64,87.47 L1001.64,87.39 L1001.61,86.67 L1436.23,86.67 L1436.23,120.00 L97.19,120.00 L97.22,120.00 L97.40,119.98 L97.57,119.94 L97.74,119.87 L97.89,119.78 L98.04,119.67 L98.17,119.54 L98.28,119.40 L98.37,119.24 L98.44,119.06 L98.49,118.88 L98.52,118.69 L98.52,118.58 L98.52,108.41 L103.76,102.84 L125.61,102.84 L125.65,102.84 L125.82,102.83 L126.00,102.78 L126.16,102.72 L126.32,102.63 L126.47,102.52 L126.59,102.39 L126.63,102.34 L126.63,102.34 L126.66,102.31 L812.81,102.31 L815.15,105.50 L815.27,105.64 L815.40,105.76 L815.55,105.86 L815.71,105.95 L815.88,106.00 L816.06,106.04 L816.20,106.04 L874.73,106.04 L874.76,106.04 L874.94,106.03 L875.11,105.98 L875.28,105.92 L875.44,105.83 L875.58,105.72 L875.71,105.59 L875.74,105.54 L875.75,105.54 L875.88,105.41 L875.99,105.26 L876.08,105.10 L876.15,104.93 L876.20,104.75 L876.23,104.56 Z" fill="#2b4c7e" fill-opacity="0.55" stroke="#7fb3ff" stroke-width="1"/>
+<path d="M876.23,135.44 L876.23,135.56 L876.23,138.31 L876.23,140.89 L950.81,140.89 L950.84,140.89 L951.02,140.91 L951.19,140.95 L951.36,141.02 L951.52,141.10 L951.66,141.21 L951.79,141.34 L951.83,141.39 L951.83,141.39 L951.96,141.52 L952.07,141.67 L952.16,141.83 L952.23,142.00 L952.28,142.19 L952.29,142.22 L953.36,142.22 L953.94,141.44 L954.05,141.29 L954.19,141.17 L954.34,141.07 L954.50,140.99 L954.67,140.93 L954.85,140.90 L954.99,140.89 L1000.14,140.89 L1000.17,140.89 L1000.35,140.91 L1000.52,140.95 L1000.69,141.02 L1000.85,141.10 L1000.99,141.21 L1001.12,141.34 L1001.15,141.39 L1001.16,141.39 L1001.29,141.52 L1001.40,141.67 L1001.49,141.83 L1001.56,142.00 L1001.61,142.19 L1001.64,142.37 L1001.64,142.49 L1001.64,142.56 L1001.53,144.85 L1001.56,144.94 L1001.61,145.12 L1001.64,145.31 L1001.64,145.42 L1001.64,145.50 L1001.50,148.34 L1001.56,148.49 L1001.61,148.68 L1001.64,148.86 L1001.64,148.98 L1001.64,149.05 L1001.50,151.90 L1001.56,152.05 L1001.61,152.23 L1001.64,152.42 L1001.64,152.53 L1001.64,152.61 L1001.61,153.33 L1436.23,153.33 L1436.23,120.00 L97.19,120.00 L97.22,120.00 L97.40,120.02 L97.57,120.06 L97.74,120.13 L97.89,120.22 L98.04,120.33 L98.17,120.46 L98.28,120.60 L98.37,120.76 L98.44,120.94 L98.49,121.12 L98.52,121.31 L98.52,121.42 L98.52,131.59 L103.76,137.16 L125.61,137.16 L125.65,137.16 L125.82,137.17 L126.00,137.22 L126.16,137.28 L126.32,137.37 L126.47,137.48 L126.59,137.61 L126.63,137.66 L126.63,137.66 L126.66,137.69 L812.81,137.69 L815.15,134.50 L815.27,134.36 L815.40,134.24 L815.55,134.14 L815.71,134.05 L815.88,134.00 L816.06,133.96 L816.20,133.96 L874.73,133.96 L874.76,133.96 L874.94,133.97 L875.11,134.02 L875.28,134.08 L875.44,134.17 L875.58,134.28 L875.71,134.41 L875.74,134.46 L875.75,134.46 L875.88,134.59 L875.99,134.74 L876.08,134.90 L876.15,135.07 L876.20,135.25 L876.23,135.44 Z" fill="#2b4c7e" fill-opacity="0.55" stroke="#7fb3ff" stroke-width="1"/>
+<path d="M98.52,109.24 L104.54,102.84 L126.95,102.84 L126.95,102.31 L817.54,102.31 L817.54,106.04 L876.07,106.04 L876.07,99.11 L952.15,99.11 L952.15,97.78 L956.33,97.78 L956.33,99.11 L1001.48,99.11" fill="none" stroke="#ffd166" stroke-width="1.2" stroke-dasharray="6 3"/>
+<path d="M98.52,130.76 L104.54,137.16 L126.95,137.16 L126.95,137.69 L817.54,137.69 L817.54,133.96 L876.07,133.96 L876.07,140.89 L952.15,140.89 L952.15,142.22 L956.33,142.22 L956.33,140.89 L1001.48,140.89" fill="none" stroke="#ffd166" stroke-width="1.2" stroke-dasharray="6 3"/>
+<line x1="40.0" y1="120.0" x2="1060.0" y2="120.0" stroke="#555" stroke-dasharray="8 4"/>
+<line x1="98.5" y1="20" x2="98.5" y2="220" stroke="#666"/>
+<text x="101.5" y="216" fill="#999">Z0</text>
+<line x1="56.72" y1="48.89" x2="106.89" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0070 rapid </title></line>
+<line x1="106.89" y1="85.33" x2="98.52" y2="85.33" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0080 feed </title></line>
+<line x1="98.52" y1="85.33" x2="98.52" y2="120.00" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0090 feed </title></line>
+<line x1="98.52" y1="120.00" x2="106.89" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0100 rapid </title></line>
+<line x1="106.89" y1="85.33" x2="106.89" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 1/6 position</title></line>
+<line x1="106.89" y1="85.33" x2="106.89" y2="88.89" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 1/6 infeed at cycle start Z</title></line>
+<line x1="106.89" y1="88.89" x2="1001.64" y2="88.89" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 Type II rough pass 1/6</title></line>
+<line x1="1001.64" y1="88.89" x2="1000.81" y2="88.00" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 Type II rough pass 1/6 retract</title></line>
+<line x1="1000.81" y1="88.00" x2="1000.81" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 1/6 lift</title></line>
+<line x1="1000.81" y1="85.33" x2="106.89" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 1/6 return</title></line>
+<line x1="106.89" y1="85.33" x2="106.89" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 2/6 position</title></line>
+<line x1="106.89" y1="85.33" x2="106.89" y2="92.44" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 2/6 infeed at cycle start Z</title></line>
+<line x1="106.89" y1="92.44" x2="1001.64" y2="92.44" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 Type II rough pass 2/6</title></line>
+<line x1="1001.64" y1="92.44" x2="1000.81" y2="91.56" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 Type II rough pass 2/6 retract</title></line>
+<line x1="1000.81" y1="91.56" x2="1000.81" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 2/6 lift</title></line>
+<line x1="1000.81" y1="85.33" x2="106.89" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 2/6 return</title></line>
+<line x1="106.89" y1="85.33" x2="106.89" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 3/6 position</title></line>
+<line x1="106.89" y1="85.33" x2="106.89" y2="96.00" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 3/6 infeed at cycle start Z</title></line>
+<line x1="106.89" y1="96.00" x2="1001.64" y2="96.00" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 Type II rough pass 3/6</title></line>
+<line x1="1001.64" y1="96.00" x2="1000.81" y2="95.11" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 Type II rough pass 3/6 retract</title></line>
+<line x1="1000.81" y1="95.11" x2="1000.81" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 3/6 lift</title></line>
+<line x1="1000.81" y1="85.33" x2="106.89" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 3/6 return</title></line>
+<line x1="106.89" y1="85.33" x2="106.89" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 4/6 position</title></line>
+<line x1="106.89" y1="85.33" x2="106.89" y2="99.56" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 4/6 infeed at cycle start Z</title></line>
+<line x1="106.89" y1="99.56" x2="876.23" y2="99.56" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 Type II rough pass 4/6</title></line>
+<line x1="876.23" y1="99.56" x2="875.40" y2="98.67" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 Type II rough pass 4/6 retract</title></line>
+<line x1="875.40" y1="98.67" x2="875.40" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 4/6 lift</title></line>
+<line x1="875.40" y1="85.33" x2="106.89" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 4/6 return</title></line>
+<line x1="106.89" y1="85.33" x2="817.88" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 5/6 position</title></line>
+<line x1="817.88" y1="85.33" x2="817.88" y2="99.56" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 5/6 approach pocket from previous level</title></line>
+<line x1="817.88" y1="99.56" x2="817.88" y2="103.11" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 Type II rough pass 5/6 descend pocket wall</title></line>
+<line x1="817.88" y1="103.11" x2="876.23" y2="103.11" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 Type II rough pass 5/6</title></line>
+<line x1="876.23" y1="103.11" x2="875.40" y2="102.22" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 Type II rough pass 5/6 retract</title></line>
+<line x1="875.40" y1="102.22" x2="875.40" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 5/6 lift</title></line>
+<line x1="875.40" y1="85.33" x2="106.89" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 Type II rough pass 5/6 return</title></line>
+<line x1="106.89" y1="85.33" x2="98.69" y2="109.07" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 semi-finish approach (P block G00)</title></line>
+<line x1="98.69" y1="109.07" x2="104.71" y2="102.67" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 semi-finish along allowance profile</title></line>
+<line x1="104.71" y1="102.67" x2="127.12" y2="102.67" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 semi-finish along allowance profile</title></line>
+<line x1="127.12" y1="102.67" x2="127.12" y2="102.13" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 semi-finish along allowance profile</title></line>
+<line x1="127.12" y1="102.13" x2="817.71" y2="102.13" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 semi-finish along allowance profile</title></line>
+<line x1="817.71" y1="102.13" x2="817.71" y2="105.87" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 semi-finish along allowance profile</title></line>
+<line x1="817.71" y1="105.87" x2="876.23" y2="105.87" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 semi-finish along allowance profile</title></line>
+<line x1="876.23" y1="105.87" x2="876.23" y2="98.93" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 semi-finish along allowance profile</title></line>
+<line x1="876.23" y1="98.93" x2="952.31" y2="98.93" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 semi-finish along allowance profile</title></line>
+<line x1="952.31" y1="98.93" x2="952.31" y2="97.60" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 semi-finish along allowance profile</title></line>
+<line x1="952.31" y1="97.60" x2="956.50" y2="97.60" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 semi-finish along allowance profile</title></line>
+<line x1="956.50" y1="97.60" x2="956.50" y2="98.93" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 semi-finish along allowance profile</title></line>
+<line x1="956.50" y1="98.93" x2="1001.64" y2="98.93" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0120 feed G71 semi-finish along allowance profile</title></line>
+<line x1="1001.64" y1="98.93" x2="1001.64" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 semi-finish lift</title></line>
+<line x1="1001.64" y1="85.33" x2="106.89" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0120 rapid G71 return to cycle start</title></line>
+<line x1="106.89" y1="85.33" x2="98.52" y2="109.24" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0130 rapid G70 finish (N0260)</title></line>
+<line x1="98.52" y1="109.24" x2="104.54" y2="102.84" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0140 feed G70 finish (N0260)</title></line>
+<line x1="104.54" y1="102.84" x2="126.95" y2="102.84" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0150 feed G70 finish (N0260)</title></line>
+<line x1="126.95" y1="102.84" x2="126.95" y2="102.31" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0160 feed G70 finish (N0260)</title></line>
+<line x1="126.95" y1="102.31" x2="817.54" y2="102.31" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0170 feed G70 finish (N0260)</title></line>
+<line x1="817.54" y1="102.31" x2="817.54" y2="106.04" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0180 feed G70 finish (N0260)</title></line>
+<line x1="817.54" y1="106.04" x2="876.07" y2="106.04" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0190 feed G70 finish (N0260)</title></line>
+<line x1="876.07" y1="106.04" x2="876.07" y2="99.11" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0200 feed G70 finish (N0260)</title></line>
+<line x1="876.07" y1="99.11" x2="952.15" y2="99.11" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0210 feed G70 finish (N0260)</title></line>
+<line x1="952.15" y1="99.11" x2="952.15" y2="97.78" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0220 feed G70 finish (N0260)</title></line>
+<line x1="952.15" y1="97.78" x2="956.33" y2="97.78" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0230 feed G70 finish (N0260)</title></line>
+<line x1="956.33" y1="97.78" x2="956.33" y2="99.11" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0240 feed G70 finish (N0260)</title></line>
+<line x1="956.33" y1="99.11" x2="1001.48" y2="99.11" stroke="#6ee7b7" stroke-width="1.4" opacity="0.9"><title>N0250 feed G70 finish (N0260)</title></line>
+<line x1="1001.48" y1="99.11" x2="106.89" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0260 rapid G70 return to cycle start</title></line>
+<line x1="106.89" y1="85.33" x2="1009.84" y2="85.33" stroke="#ff6b6b" stroke-width="1.0" stroke-dasharray="3 3" opacity="0.9"><title>N0270 rapid </title></line>
+<circle cx="98.56" cy="119.85" r="6" fill="none" stroke="#ff3b3b" stroke-width="2"><title>COLLISION N0100 depth 0.0413</title></circle>
+<text x="106.6" y="111.9" fill="#ff5c5c">N0100</text>
+<circle cx="106.89" cy="86.71" r="6" fill="none" stroke="#ff3b3b" stroke-width="2"><title>COLLISION N0120 depth 0.0090</title></circle>
+<text x="114.9" y="78.7" fill="#ff5c5c">N0120</text>
+<circle cx="106.89" cy="88.98" r="6" fill="none" stroke="#ff3b3b" stroke-width="2"><title>COLLISION N0120 depth 0.0121</title></circle>
+<text x="114.9" y="81.0" fill="#ff5c5c">N0120</text>
+<circle cx="106.89" cy="92.55" r="6" fill="none" stroke="#ff3b3b" stroke-width="2"><title>COLLISION N0120 depth 0.0118</title></circle>
+<text x="114.9" y="84.5" fill="#ff5c5c">N0120</text>
+<circle cx="106.89" cy="96.12" r="6" fill="none" stroke="#ff3b3b" stroke-width="2"><title>COLLISION N0120 depth 0.0121</title></circle>
+<text x="114.9" y="88.1" fill="#ff5c5c">N0120</text>
+<circle cx="103.53" cy="95.05" r="6" fill="none" stroke="#ff3b3b" stroke-width="2"><title>COLLISION N0120 depth 0.0292</title></circle>
+<text x="111.5" y="87.0" fill="#ff5c5c">N0120</text>
+<circle cx="1001.64" cy="85.33" r="6" fill="none" stroke="#ff3b3b" stroke-width="2"><title>COLLISION N0120 depth 0.0007</title></circle>
+<text x="1009.6" y="77.3" fill="#ff5c5c">N0120</text>
+<circle cx="106.89" cy="85.33" r="6" fill="none" stroke="#ff3b3b" stroke-width="2"><title>COLLISION N0260 depth 0.0032</title></circle>
+<text x="114.9" y="77.3" fill="#ff5c5c">N0260</text>
+<text x="40" y="232" fill="#8a90a0">Z -0.35 .. 5.75 in   |   <tspan fill="#6ee7b7">feed</tspan> <tspan fill="#ff6b6b">rapid</tspan> <tspan fill="#7fb3ff">final stock</tspan> <tspan fill="#ffd166">target</tspan> <tspan fill="#ff3b3b">collision</tspan></text>
+</svg>

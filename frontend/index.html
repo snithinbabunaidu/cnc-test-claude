@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>swissnc</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <header class="brand">
+      <div class="brand-title">swissnc</div>
+      <div class="brand-sub">drawing to FANUC NC, verified</div>
+      <button id="theme-toggle" class="icon-btn" title="Toggle theme" type="button">&#9681;</button>
+    </header>
+
+    <section class="config" id="config">
+      <span class="badge badge-muted" id="model-badge">model: ...</span>
+      <span class="badge badge-muted" id="key-badge">key: ...</span>
+      <span class="badge badge-muted" id="fake-badge" hidden>fake pipeline</span>
+    </section>
+
+    <form id="job-form" class="job-form">
+      <div id="dropzone" class="dropzone" tabindex="0">
+        <input type="file" id="file-input" multiple accept=".pdf,.png,.jpg,.jpeg,.step,.stp,.nc,.txt" hidden>
+        <div class="dropzone-text">
+          <strong>Drop files here</strong> or <span class="link">browse</span>
+          <div class="hint">pdf, png, jpg, step, nc, txt (max 50 MB each)</div>
+        </div>
+      </div>
+      <ul id="file-list" class="file-list"></ul>
+
+      <label class="field">
+        <span>Notes</span>
+        <textarea id="notes" rows="3" placeholder="Material, stock size, quantities, anything the drawing does not say..."></textarea>
+      </label>
+
+      <div class="field">
+        <span>Mode</span>
+        <div class="segmented" id="mode-toggle">
+          <button type="button" data-mode="generate" class="active">Generate</button>
+          <button type="button" data-mode="audit">Audit</button>
+        </div>
+      </div>
+
+      <label class="field">
+        <span>Machine</span>
+        <select id="machine-select"></select>
+      </label>
+
+      <button type="submit" id="submit-btn" class="primary">Start job</button>
+      <div id="form-error" class="error-text" hidden></div>
+    </form>
+
+    <section class="history">
+      <div class="section-title">History</div>
+      <ul id="job-list" class="job-list"></ul>
+    </section>
+  </aside>
+
+  <main class="main">
+    <div id="empty-state" class="empty-state">
+      <h2>No job selected</h2>
+      <p>Upload a drawing on the left to generate a program, or pick a previous job from the history.</p>
+    </div>
+
+    <div id="job-view" hidden>
+      <header class="job-header">
+        <div>
+          <div class="job-id" id="job-title"></div>
+          <div class="job-meta" id="job-meta"></div>
+        </div>
+        <div class="job-status">
+          <span class="badge" id="status-badge"></span>
+        </div>
+      </header>
+
+      <section id="event-log" class="event-log"></section>
+
+      <section id="question-card" class="card question-card" hidden>
+        <h3>The pipeline needs your input</h3>
+        <div id="question-list"></div>
+        <div class="actions">
+          <button type="button" id="submit-answers" class="primary">Submit answers</button>
+          <button type="button" id="proceed-defaults">Proceed with defaults</button>
+        </div>
+      </section>
+
+      <section id="error-card" class="card error-card" hidden>
+        <h3>Job failed</h3>
+        <pre id="error-text"></pre>
+      </section>
+
+      <section id="result-panel" class="card result-panel" hidden>
+        <div class="result-head">
+          <span class="badge release-badge" id="release-badge"></span>
+          <div class="result-summary" id="result-summary"></div>
+        </div>
+        <div class="tabs" id="result-tabs">
+          <button type="button" data-tab="nc" class="active">NC program</button>
+          <button type="button" data-tab="verification">Verification</button>
+          <button type="button" data-tab="backplot">Backplot</button>
+          <button type="button" data-tab="requirements">Requirements</button>
+          <button type="button" data-tab="plan">Plan</button>
+        </div>
+
+        <div class="tab-panel" data-tab="nc">
+          <div class="toolbar">
+            <button type="button" id="copy-nc">Copy</button>
+            <button type="button" id="download-nc">Download .nc</button>
+            <span class="hint" id="nc-info"></span>
+          </div>
+          <pre id="nc-text" class="code"></pre>
+        </div>
+        <div class="tab-panel" data-tab="verification" hidden>
+          <div id="release-reasons" class="hint"></div>
+          <table class="table" id="checks-table">
+            <thead><tr><th></th><th>Status</th><th>Check</th><th>Summary</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="tab-panel" data-tab="backplot" hidden>
+          <div id="backplot" class="backplot"></div>
+        </div>
+        <div class="tab-panel" data-tab="requirements" hidden>
+          <div id="manifest-head" class="kv"></div>
+          <table class="table" id="features-table">
+            <thead><tr><th>ID</th><th>Kind</th><th>Description</th><th>Z start</th><th>Z end</th><th>Diameter</th><th>Length</th><th>Notes</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="tab-panel" data-tab="plan" hidden>
+          <div id="plan-head" class="kv"></div>
+          <table class="table" id="ops-table">
+            <thead><tr><th>ID</th><th>Kind</th><th>Tool</th><th>Description</th><th>Features</th><th>RPM</th><th>Feed (ipr)</th><th>Z</th><th>X dia</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

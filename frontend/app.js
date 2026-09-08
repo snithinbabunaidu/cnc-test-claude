@@ -1,0 +1,535 @@
+/* swissnc frontend: vanilla JS, no build step. */
+(function () {
+  "use strict";
+
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+
+  const STAGE_ORDER = ["queued", "ingest", "requirements", "clarify", "plan", "post", "verify", "critique", "gate", "done", "failed"];
+  const STATUS_CLASS = {
+    PASS: "badge-pass", FAIL: "badge-fail", WARN: "badge-warn",
+    UNKNOWN: "badge-neutral", UNSUPPORTED: "badge-neutral", NOT_RUN: "badge-neutral",
+    queued: "badge-neutral", running: "badge-info", waiting_for_answers: "badge-warn", done: "badge-pass", failed: "badge-fail",
+  };
+
+  const state = {
+    config: null,
+    files: [],
+    mode: "generate",
+    jobId: null,
+    job: null,
+    es: null,
+    stageBlocks: new Map(),
+    currentStage: null,
+    listTimer: null,
+  };
+
+  // ------------------------------------------------------------------ helpers
+  async function api(path, opts) {
+    const res = await fetch("/api" + path, opts);
+    if (!res.ok) {
+      let msg = res.statusText;
+      try { const j = await res.json(); msg = j.detail ? (typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail)) : msg; } catch (_) { /* ignore */ }
+      throw new Error(`${res.status}: ${msg}`);
+    }
+    const ct = res.headers.get("content-type") || "";
+    return ct.includes("json") ? res.json() : res.text();
+  }
+
+  function el(tag, attrs, children) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === "class") node.className = v;
+        else if (k === "text") node.textContent = v;
+        else if (k === "html") node.innerHTML = v;
+        else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+        else if (v !== null && v !== undefined) node.setAttribute(k, v);
+      }
+    }
+    (children || []).forEach((c) => node.appendChild(typeof c === "string" ? document.createTextNode(c) : c));
+    return node;
+  }
+
+  function setBadge(node, label, cls) {
+    node.textContent = label;
+    node.className = "badge " + (cls || "badge-neutral");
+  }
+
+  function fmtTime(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    return isNaN(d) ? "" : d.toLocaleTimeString([], { hour12: false });
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    return isNaN(d) ? iso : d.toLocaleString();
+  }
+
+  function fmtNum(v, digits) {
+    if (v === null || v === undefined) return "";
+    return typeof v === "number" ? (Number.isInteger(v) ? String(v) : v.toFixed(digits === undefined ? 4 : digits)) : String(v);
+  }
+
+  function dimCell(dim) {
+    if (!dim) return el("td", { text: "" });
+    let s = fmtNum(dim.value);
+    if (dim.plus || dim.minus) s += ` +${fmtNum(dim.plus)}/-${fmtNum(dim.minus)}`;
+    const td = el("td", { class: "mono" }, [s]);
+    const meta = [];
+    if (dim.unit) meta.push(dim.unit);
+    if (dim.source) meta.push(dim.source);
+    if (dim.confidence !== undefined && dim.confidence < 1) meta.push(`conf ${dim.confidence}`);
+    if (meta.length) td.appendChild(el("div", { class: "dim-src", text: meta.join(" | ") }));
+    return td;
+  }
+
+  // ------------------------------------------------------------------ theme
+  function initTheme() {
+    const saved = localStorage.getItem("swissnc-theme");
+    const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.dataset.theme = saved || (prefersDark ? "dark" : "light");
+    $("#theme-toggle").addEventListener("click", () => {
+      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      localStorage.setItem("swissnc-theme", next);
+    });
+  }
+
+  // ------------------------------------------------------------------ config
+  async function loadConfig() {
+    try {
+      state.config = await api("/config");
+    } catch (e) {
+      state.config = { model: "?", api_key_configured: false, machine_ids: [], default_machine_id: "star_sv32jii_fanuc18itb" };
+    }
+    const c = state.config;
+    setBadge($("#model-badge"), `model: ${c.model}`, "badge-muted");
+    setBadge($("#key-badge"), c.api_key_configured ? "API key configured" : "API key missing", c.api_key_configured ? "badge-pass" : "badge-fail");
+    $("#fake-badge").hidden = !c.fake_pipeline;
+    const sel = $("#machine-select");
+    sel.innerHTML = "";
+    const ids = c.machine_ids && c.machine_ids.length ? c.machine_ids : [c.default_machine_id || "star_sv32jii_fanuc18itb"];
+    ids.forEach((id) => sel.appendChild(el("option", { value: id, text: id })));
+    if (ids.includes(c.default_machine_id)) sel.value = c.default_machine_id;
+  }
+
+  // ------------------------------------------------------------------ job form
+  function renderFileList() {
+    const ul = $("#file-list");
+    ul.innerHTML = "";
+    state.files.forEach((f, i) => {
+      ul.appendChild(el("li", null, [
+        el("span", { class: "name", text: `${f.name} (${(f.size / 1024).toFixed(0)} KB)` }),
+        el("button", { type: "button", title: "Remove", text: "x", onclick: () => { state.files.splice(i, 1); renderFileList(); } }),
+      ]));
+    });
+  }
+
+  function addFiles(list) {
+    const allowed = (state.config && state.config.allowed_extensions) || [".pdf", ".png", ".jpg", ".jpeg", ".step", ".stp", ".nc", ".txt"];
+    const err = $("#form-error");
+    err.hidden = true;
+    for (const f of list) {
+      const ext = f.name.includes(".") ? "." + f.name.split(".").pop().toLowerCase() : "";
+      if (!allowed.includes(ext)) { err.textContent = `Skipped ${f.name}: unsupported type`; err.hidden = false; continue; }
+      if (f.size > 50 * 1024 * 1024) { err.textContent = `Skipped ${f.name}: over 50 MB`; err.hidden = false; continue; }
+      if (!state.files.some((x) => x.name === f.name && x.size === f.size)) state.files.push(f);
+    }
+    renderFileList();
+  }
+
+  function initForm() {
+    const dz = $("#dropzone");
+    const input = $("#file-input");
+    dz.addEventListener("click", () => input.click());
+    dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
+    input.addEventListener("change", () => { addFiles(input.files); input.value = ""; });
+    ["dragenter", "dragover"].forEach((t) => dz.addEventListener(t, (e) => { e.preventDefault(); dz.classList.add("drag"); }));
+    ["dragleave", "drop"].forEach((t) => dz.addEventListener(t, (e) => { e.preventDefault(); dz.classList.remove("drag"); }));
+    dz.addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
+
+    $$("#mode-toggle button").forEach((b) => b.addEventListener("click", () => {
+      state.mode = b.dataset.mode;
+      $$("#mode-toggle button").forEach((x) => x.classList.toggle("active", x === b));
+    }));
+
+    $("#job-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = $("#form-error");
+      err.hidden = true;
+      if (!state.files.length) { err.textContent = "Add at least one file."; err.hidden = false; return; }
+      const fd = new FormData();
+      state.files.forEach((f) => fd.append("files", f, f.name));
+      fd.append("notes", $("#notes").value);
+      fd.append("machine_id", $("#machine-select").value);
+      fd.append("mode", state.mode);
+      const btn = $("#submit-btn");
+      btn.disabled = true;
+      try {
+        const r = await api("/jobs", { method: "POST", body: fd });
+        state.files = [];
+        renderFileList();
+        await loadJobList();
+        selectJob(r.job_id);
+      } catch (ex) {
+        err.textContent = ex.message;
+        err.hidden = false;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------ job list
+  async function loadJobList() {
+    let jobs = [];
+    try { jobs = await api("/jobs"); } catch (_) { return; }
+    const ul = $("#job-list");
+    ul.innerHTML = "";
+    if (!jobs.length) ul.appendChild(el("li", { class: "hint", text: "No jobs yet." }));
+    jobs.forEach((j) => {
+      const badge = el("span");
+      setBadge(badge, j.status === "done" && j.release ? j.release : j.status.replace(/_/g, " "), STATUS_CLASS[j.status === "done" && j.release ? j.release : j.status]);
+      const li = el("li", { class: j.id === state.jobId ? "active" : "", onclick: () => selectJob(j.id) }, [
+        el("div", { class: "row" }, [el("span", { class: "jid", text: j.id }), badge]),
+        el("div", { class: "row" }, [el("span", { class: "jsum", text: j.summary || `${j.mode} | ${j.stage}` }), el("span", { class: "hint", text: fmtTime(j.created) })]),
+      ]);
+      ul.appendChild(li);
+    });
+  }
+
+  // ------------------------------------------------------------------ job view
+  function resetJobView() {
+    $("#event-log").innerHTML = "";
+    state.stageBlocks = new Map();
+    state.currentStage = null;
+    $("#question-card").hidden = true;
+    $("#result-panel").hidden = true;
+    $("#error-card").hidden = true;
+  }
+
+  function closeStream() {
+    if (state.es) { state.es.close(); state.es = null; }
+  }
+
+  async function selectJob(id) {
+    if (state.jobId === id && state.es) return;
+    closeStream();
+    state.jobId = id;
+    resetJobView();
+    $("#empty-state").hidden = true;
+    $("#job-view").hidden = false;
+    $$("#job-list li").forEach((li) => li.classList.toggle("active", li.querySelector(".jid") && li.querySelector(".jid").textContent === id));
+    await refreshStatus();
+    openStream();
+  }
+
+  function openStream() {
+    closeStream();
+    const id = state.jobId;
+    const es = new EventSource(`/api/jobs/${encodeURIComponent(id)}/events`);
+    state.es = es;
+    es.onmessage = (m) => {
+      if (state.jobId !== id) return;
+      let ev;
+      try { ev = JSON.parse(m.data); } catch (_) { return; }
+      if (ev.type === "done") { refreshStatus(); return; }
+      appendEvent(ev);
+      if (ev.type === "question" || ev.type === "error" || ev.type === "stage") refreshStatus();
+    };
+    es.onerror = () => {
+      // EventSource reconnects on its own (with Last-Event-ID). If the job is finished, stop.
+      if (state.job && (state.job.status === "done" || state.job.status === "failed")) closeStream();
+    };
+  }
+
+  async function refreshStatus() {
+    const id = state.jobId;
+    if (!id) return;
+    let job;
+    try { job = await api(`/jobs/${encodeURIComponent(id)}`); } catch (e) { return; }
+    if (state.jobId !== id) return;
+    state.job = job;
+    renderJobHeader(job);
+    renderQuestions(job);
+    renderError(job);
+    renderResult(job);
+    if (job.status === "done" || job.status === "failed") {
+      closeStream();
+      markStagesFinished(job.status === "failed");
+    }
+    loadJobList();
+  }
+
+  function renderJobHeader(job) {
+    $("#job-title").textContent = job.id;
+    $("#job-meta").textContent = [
+      job.mode, job.machine_id, (job.files || []).join(", "), fmtDate(job.created),
+    ].filter(Boolean).join("  |  ");
+    setBadge($("#status-badge"), `${job.status.replace(/_/g, " ")} - ${job.stage}`, STATUS_CLASS[job.status]);
+  }
+
+  // ------------------------------------------------------------------ event log
+  function stageBlock(stage) {
+    const key = stage || "general";
+    if (state.stageBlocks.has(key)) return state.stageBlocks.get(key);
+    const block = el("div", { class: "stage-block", "data-stage": key }, [
+      el("div", { class: "stage-head" }, [el("span", { class: "dot" }), el("span", { class: "stage-name", text: key }), el("span", { class: "stage-msg" })]),
+      el("div", { class: "stage-lines" }),
+    ]);
+    $("#event-log").appendChild(block);
+    state.stageBlocks.set(key, block);
+    return block;
+  }
+
+  function appendEvent(ev) {
+    const type = ev.type || "log";
+    if (type === "stage") {
+      state.stageBlocks.forEach((b) => { if (b.classList.contains("active")) { b.classList.remove("active"); b.classList.add("finished"); } });
+      const block = stageBlock(ev.stage);
+      block.classList.add("active");
+      block.classList.remove("finished");
+      $(".stage-msg", block).textContent = ev.message || "";
+      state.currentStage = ev.stage || state.currentStage;
+      if (!ev.message) return;
+      // Also log the stage message as a line so timing is visible.
+    }
+    const block = stageBlock(ev.stage || state.currentStage);
+    const lines = $(".stage-lines", block);
+    let text = ev.message || "";
+    if (type === "question" && ev.data && Array.isArray(ev.data.questions)) {
+      text += "\n" + ev.data.questions.map((q) => `  - ${q.text}`).join("\n");
+    } else if (type === "error" && ev.data && ev.data.traceback) {
+      text += "\n" + ev.data.traceback;
+    } else if (type === "artifact" && ev.data && Object.keys(ev.data).length) {
+      text += "  " + JSON.stringify(ev.data);
+    }
+    if (type === "error") block.classList.add("errored");
+    lines.appendChild(el("div", { class: `line ${type}` }, [el("span", { class: "ts", text: fmtTime(ev.ts) }), el("span", { class: "msg", text: text })]));
+    const main = $(".main");
+    if (main.scrollHeight - main.scrollTop - main.clientHeight < 200) main.scrollTop = main.scrollHeight;
+  }
+
+  function markStagesFinished(failed) {
+    state.stageBlocks.forEach((b) => {
+      b.classList.remove("active");
+      if (failed && !b.classList.contains("finished")) b.classList.add("errored");
+      else b.classList.add("finished");
+    });
+  }
+
+  // ------------------------------------------------------------------ questions
+  function renderQuestions(job) {
+    const card = $("#question-card");
+    const list = $("#question-list");
+    if (job.status !== "waiting_for_answers" || !job.questions || !job.questions.length) {
+      card.hidden = true;
+      list.innerHTML = "";
+      return;
+    }
+    if (!card.hidden && list.children.length === job.questions.length) return; // keep typed input
+    list.innerHTML = "";
+    job.questions.forEach((q) => {
+      const meta = [];
+      if (q.feature_ids && q.feature_ids.length) meta.push(`features: ${q.feature_ids.join(", ")}`);
+      if (q.default_if_unanswered) meta.push(`default: ${q.default_if_unanswered}`);
+      if (q.blocking === false) meta.push("non-blocking");
+      list.appendChild(el("div", { class: "question", "data-qid": q.id }, [
+        el("div", { class: "qtext", text: q.text }),
+        q.why ? el("div", { class: "qwhy", text: q.why }) : el("span"),
+        el("input", { type: "text", placeholder: q.default_if_unanswered ? `default: ${q.default_if_unanswered}` : "Your answer" }),
+        meta.length ? el("div", { class: "qmeta", text: meta.join("  |  ") }) : el("span"),
+      ]));
+    });
+    card.hidden = false;
+    const first = $("input", list);
+    if (first) first.focus();
+  }
+
+  async function postAnswers(proceed) {
+    const answers = {};
+    $$("#question-list .question").forEach((qd) => {
+      const v = $("input", qd).value.trim();
+      if (v) answers[qd.dataset.qid] = v;
+    });
+    if (!proceed && !Object.keys(answers).length) return;
+    $("#submit-answers").disabled = true;
+    $("#proceed-defaults").disabled = true;
+    try {
+      await api(`/jobs/${encodeURIComponent(state.jobId)}/answers`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ answers, proceed_with_defaults: !!proceed }),
+      });
+      $("#question-card").hidden = true;
+      $("#question-list").innerHTML = "";
+      setTimeout(refreshStatus, 300);
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      $("#submit-answers").disabled = false;
+      $("#proceed-defaults").disabled = false;
+    }
+  }
+
+  // ------------------------------------------------------------------ error
+  function renderError(job) {
+    const card = $("#error-card");
+    if (job.status !== "failed") { card.hidden = true; return; }
+    $("#error-text").textContent = job.error || "unknown error";
+    card.hidden = false;
+  }
+
+  // ------------------------------------------------------------------ result
+  function renderResult(job) {
+    const panel = $("#result-panel");
+    if (job.status !== "done" || !job.result) { panel.hidden = true; return; }
+    const r = job.result;
+    const v = r.verification || null;
+    const release = r.release || (v && v.release) || "NOT_RUN";
+    setBadge($("#release-badge"), release.replace(/_/g, " "), STATUS_CLASS[release] || "badge-neutral");
+    $("#result-summary").textContent = r.summary || "";
+    $("#result-summary").appendChild(el("div", { class: "hint", text: `iterations: ${r.iterations || 0}` + (v && v.machine_id ? `  |  machine: ${v.machine_id}` : "") }));
+
+    // NC
+    const nc = r.nc_text || "";
+    $("#nc-text").textContent = nc || "(no NC program in the result)";
+    $("#nc-info").textContent = nc ? `${nc.split("\n").length} lines` + (v && v.nc_sha256 ? `  |  sha256 ${v.nc_sha256.slice(0, 12)}` : "") : "";
+    $("#copy-nc").disabled = !nc;
+    $("#download-nc").disabled = !nc;
+
+    // Verification
+    const tbody = $("#checks-table tbody");
+    tbody.innerHTML = "";
+    const reasons = $("#release-reasons");
+    reasons.textContent = v && v.release_reasons && v.release_reasons.length ? "Release reasons: " + v.release_reasons.join("; ") : "";
+    if (v && v.profile_deviation_max_in !== null && v.profile_deviation_max_in !== undefined) {
+      reasons.textContent += `  |  max profile deviation ${fmtNum(v.profile_deviation_max_in)} in`;
+    }
+    (v ? v.checks : []).forEach((c) => {
+      const badge = el("span");
+      setBadge(badge, c.status, STATUS_CLASS[c.status] || "badge-neutral");
+      const hasDetails = (c.findings && c.findings.length) || (c.assumptions && c.assumptions.length);
+      const row = el("tr", { class: "check-row" }, [
+        el("td", { class: "caret", text: hasDetails ? "+" : "" }),
+        el("td", null, [badge]),
+        el("td", null, [document.createTextNode(c.title || c.id), c.blocks_release === false ? el("div", { class: "hint", text: "non-blocking" }) : el("span")]),
+        el("td", { text: c.summary || "" }),
+      ]);
+      tbody.appendChild(row);
+      if (hasDetails) {
+        const ul = el("ul", { class: "findings" });
+        (c.findings || []).forEach((f) => ul.appendChild(el("li", null, [
+          el("span", { class: `sev ${f.severity || "error"}`, text: f.severity || "error" }),
+          el("span", { class: "blk", text: f.block || "-" }),
+          document.createTextNode(f.message || ""),
+        ])));
+        (c.assumptions || []).forEach((a) => ul.appendChild(el("li", null, [el("span", { class: "sev info", text: "assumed" }), document.createTextNode(a)])));
+        const det = el("tr", { class: "findings-row", hidden: "" }, [el("td", { colspan: "4" }, [ul])]);
+        tbody.appendChild(det);
+        row.addEventListener("click", () => { det.hidden = !det.hidden; $(".caret", row).textContent = det.hidden ? "+" : "-"; });
+      }
+    });
+    if (!v) tbody.appendChild(el("tr", null, [el("td", { colspan: "4", class: "hint", text: "No verification report." })]));
+
+    // Backplot
+    const bp = $("#backplot");
+    bp.innerHTML = v && v.backplot_svg ? v.backplot_svg : '<span class="hint">No backplot available.</span>';
+
+    // Requirements
+    const m = r.manifest || null;
+    const mh = $("#manifest-head");
+    mh.innerHTML = "";
+    if (m) {
+      [["Part", m.part_name], ["Drawing", m.drawing_ref], ["Rev", m.revision], ["Unit", m.unit], ["Material", [m.material, m.material_condition].filter(Boolean).join(", ")],
+        ["Stock dia", m.stock_diameter ? fmtNum(m.stock_diameter.value) : ""], ["Overall length", m.overall_length ? fmtNum(m.overall_length.value) : ""], ["General tol", m.general_tolerance]]
+        .filter(([, val]) => val)
+        .forEach(([k, val]) => mh.appendChild(el("span", null, [el("b", { text: k + ":" }), document.createTextNode(val)])));
+    }
+    const ftb = $("#features-table tbody");
+    ftb.innerHTML = "";
+    (m ? m.features : []).forEach((f) => {
+      const notes = [].concat(f.notes || [], (f.open_questions || []).map((q) => "? " + q));
+      if (f.angle_deg) notes.unshift(`angle ${fmtNum(f.angle_deg.value, 2)} deg`);
+      if (f.diameter_end) notes.unshift(`dia end ${fmtNum(f.diameter_end.value)}`);
+      if (f.radius) notes.unshift(`radius ${fmtNum(f.radius.value)}`);
+      if (f.depth) notes.unshift(`depth ${fmtNum(f.depth.value)}`);
+      if (f.count) notes.unshift(`count ${f.count}`);
+      if (f.surface_finish) notes.unshift(`finish ${f.surface_finish}`);
+      ftb.appendChild(el("tr", null, [
+        el("td", { class: "mono", text: f.id }), el("td", { text: f.kind }), el("td", { text: f.description || "" }),
+        dimCell(f.z_start), dimCell(f.z_end), dimCell(f.diameter), dimCell(f.length), el("td", { class: "hint", text: notes.join("; ") }),
+      ]));
+    });
+    if (!m || !m.features.length) ftb.appendChild(el("tr", null, [el("td", { colspan: "8", class: "hint", text: "No requirements manifest." })]));
+
+    // Plan
+    const p = r.plan || null;
+    const ph = $("#plan-head");
+    ph.innerHTML = "";
+    if (p) {
+      [["Machine", p.machine_id], ["Setup", p.setup_id], ["Stock protrusion", fmtNum(p.stock_protrusion_front)],
+        ["Unfulfilled", (p.unfulfilled_feature_ids || []).join(", ")], ["Assumptions", (p.assumptions || []).join("; ")]]
+        .filter(([, val]) => val)
+        .forEach(([k, val]) => ph.appendChild(el("span", null, [el("b", { text: k + ":" }), document.createTextNode(val)])));
+      if (p.rationale) ph.appendChild(el("div", { class: "hint", text: p.rationale }));
+    }
+    const otb = $("#ops-table tbody");
+    otb.innerHTML = "";
+    (p ? p.operations : []).forEach((op) => {
+      otb.appendChild(el("tr", null, [
+        el("td", { class: "mono", text: op.id }), el("td", { text: op.kind }), el("td", { class: "mono", text: op.tool_id }),
+        el("td", null, [document.createTextNode(op.description || ""), op.justification ? el("div", { class: "hint", text: op.justification }) : el("span")]),
+        el("td", { class: "mono", text: (op.feature_ids || []).join(", ") }),
+        el("td", { class: "mono", text: fmtNum(op.rpm, 0) }), el("td", { class: "mono", text: fmtNum(op.feed_ipr) }),
+        el("td", { class: "mono", text: fmtNum(op.z) }), el("td", { class: "mono", text: fmtNum(op.x_dia) }),
+      ]));
+    });
+    if (!p || !p.operations.length) otb.appendChild(el("tr", null, [el("td", { colspan: "9", class: "hint", text: "No operation plan." })]));
+
+    panel.hidden = false;
+  }
+
+  function initResultPanel() {
+    $$("#result-tabs button").forEach((b) => b.addEventListener("click", () => {
+      $$("#result-tabs button").forEach((x) => x.classList.toggle("active", x === b));
+      $$("#result-panel .tab-panel").forEach((p) => { p.hidden = p.dataset.tab !== b.dataset.tab; });
+    }));
+    $("#copy-nc").addEventListener("click", async () => {
+      const nc = (state.job && state.job.result && state.job.result.nc_text) || "";
+      try { await navigator.clipboard.writeText(nc); $("#copy-nc").textContent = "Copied"; }
+      catch (_) { $("#copy-nc").textContent = "Copy failed"; }
+      setTimeout(() => { $("#copy-nc").textContent = "Copy"; }, 1500);
+    });
+    $("#download-nc").addEventListener("click", () => {
+      const nc = (state.job && state.job.result && state.job.result.nc_text) || "";
+      const blob = new Blob([nc], { type: "text/plain" });
+      const url = URL.createObjectURL(blob);
+      const a = el("a", { href: url, download: `${state.jobId}.nc` });
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    $("#submit-answers").addEventListener("click", () => postAnswers(false));
+    $("#proceed-defaults").addEventListener("click", () => postAnswers(true));
+    $("#question-list").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); postAnswers(false); } });
+  }
+
+  // ------------------------------------------------------------------ boot
+  async function boot() {
+    initTheme();
+    initForm();
+    initResultPanel();
+    await loadConfig();
+    await loadJobList();
+    state.listTimer = setInterval(loadJobList, 8000);
+    const hashId = location.hash.replace(/^#/, "");
+    if (hashId) selectJob(hashId);
+  }
+
+  document.addEventListener("DOMContentLoaded", boot);
+})();

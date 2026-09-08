@@ -1,0 +1,150 @@
+{
+  "part_name": "simple step pin (synthetic test part)",
+  "drawing_ref": "",
+  "revision": "",
+  "unit": "in",
+  "material": "440C",
+  "material_condition": "annealed",
+  "stock_diameter": {
+    "value": 0.375,
+    "plus": 0.0005,
+    "minus": 0.0005,
+    "unit": "in",
+    "source": "user",
+    "confidence": 1.0,
+    "note": null
+  },
+  "overall_length": {
+    "value": 1.5,
+    "plus": 0.001,
+    "minus": 0.001,
+    "unit": "in",
+    "source": "user",
+    "confidence": 1.0,
+    "note": null
+  },
+  "general_tolerance": null,
+  "features": [
+    {
+      "id": "F1",
+      "kind": "face",
+      "description": "front face",
+      "z_start": {
+        "value": 0.0,
+        "plus": 0.001,
+        "minus": 0.001,
+        "unit": "in",
+        "source": "user",
+        "confidence": 1.0,
+        "note": null
+      },
+      "z_end": {
+        "value": 0.0,
+        "plus": 0.001,
+        "minus": 0.001,
+        "unit": "in",
+        "source": "user",
+        "confidence": 1.0,
+        "note": null
+      },
+      "diameter": null,
+      "diameter_end": null,
+      "length": null,
+      "angle_deg": null,
+      "radius": null,
+      "depth": null,
+      "count": null,
+      "angular_positions_deg": [],
+      "surface_finish": null,
+      "notes": [],
+      "open_questions": []
+    },
+    {
+      "id": "F2",
+      "kind": "od_cylinder",
+      "description": "dia .200",
+      "z_start": {
+        "value": 0.0,
+        "plus": 0.001,
+        "minus": 0.001,
+        "unit": "in",
+        "source": "user",
+        "confidence": 1.0,
+        "note": null
+      },
+      "z_end": {
+        "value": 1.0,
+        "plus": 0.001,
+        "minus": 0.001,
+        "unit": "in",
+        "source": "user",
+        "confidence": 1.0,
+        "note": null
+      },
+      "diameter": {
+        "value": 0.2,
+        "plus": 0.001,
+        "minus": 0.001,
+        "unit": "in",
+        "source": "user",
+        "confidence": 1.0,
+        "note": null
+      },
+      "diameter_end": null,
+      "length": null,
+      "angle_deg": null,
+      "radius": null,
+      "depth": null,
+      "count": null,
+      "angular_positions_deg": [],
+      "surface_finish": null,
+      "notes": [],
+      "open_questions": []
+    },
+    {
+      "id": "F3",
+      "kind": "od_cylinder",
+      "description": "dia .300",
+      "z_start": {
+        "value": 1.0,
+        "plus": 0.001,
+        "minus": 0.001,
+        "unit": "in",
+        "source": "user",
+        "confidence": 1.0,
+        "note": null
+      },
+      "z_end": {
+        "value": 1.5,
+        "plus": 0.001,
+        "minus": 0.001,
+        "unit": "in",
+        "source": "user",
+        "confidence": 1.0,
+        "note": null
+      },
+      "diameter": {
+        "value": 0.3,
+        "plus": 0.001,
+        "minus": 0.001,
+        "unit": "in",
+        "source": "user",
+        "confidence": 1.0,
+        "note": null
+      },
+      "diameter_end": null,
+      "length": null,
+      "angle_deg": null,
+      "radius": null,
+      "depth": null,
+      "count": null,
+      "angular_positions_deg": [],
+      "surface_finish": null,
+      "notes": [],
+      "open_questions": []
+    }
+  ],
+  "notes": [],
+  "questions": [],
+  "extraction_notes": []
+}
