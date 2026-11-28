@@ -11,4 +11,5 @@ dist/
 data/build-smoke/
 data/desktop-smoke/
 data/test-*/
+data/bench*/
 packaging/licenses/
