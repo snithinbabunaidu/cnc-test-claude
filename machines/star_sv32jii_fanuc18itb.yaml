@@ -71,11 +71,19 @@ m_codes:
   83:  {name: main/sub spindle synchronous rotation OFF (wait), effect: wait}
   131: {name: use turret on HEAD1 (wait), effect: wait}
   132: {name: use turret on HEAD2 (wait), effect: wait}
-  98:  {name: subprogram call, effect: note}
-  99:  {name: subprogram end, effect: note}
 wait_m_code_range: [200, 999]
 coolant_on_m: 25
 coolant_off_m: 26
+
+# M codes that may appear in each program section. Collet, C-axis, wait and subprogram codes belong
+# to the shop's proven wrapper, not to the machining section. (verified: false)
+section_m_codes:
+  head1_machining_section: [0, 1, 2, 3, 4, 5, 25, 26, 30]
+
+# Number entry (FANUC parameter 3401 bit 0). "increments": Z1 means 0.0001 in. "calculator": Z1 means
+# 1 in. Until confirmed on the machine, lengths and feeds without a decimal point are rejected.
+decimal_point_input: unknown   # increments | calculator | unknown  (verified: false)
+least_input_increment: 0.0001  # in (verified: false)
 
 # Material envelopes: placeholders until the shop supplies qualified data for the actual bar condition.
 materials:
@@ -97,11 +105,18 @@ setups:
     modeled_bar_length: 8.0
     lead_in: 0.020               # tangential lead-in for profile passes
     reference_position_work_coords: {x_dia: 0.800, z: -0.250}   # safe start position in work coords (verified: false)
+    # Cutting rules enforced by the checker (verified: false until the shop confirms them)
+    coolant_required: true        # no cutting with coolant off
+    max_radial_doc: 0.040         # deepest radial cut along Z held over doc_hold_length, in
+    max_axial_doc: 0.040          # widest facing or plunging cut held over doc_hold_length, in
+    doc_hold_length: 0.020        # shorter engagements, such as arriving at a shoulder, are not counted
     tools:
       - number: 1
         id: "1"
         name: 35 deg OD turning insert, 0.008 nose radius, 5/8 shank, gang station 1
         type: od_turning
+        spindle: cw               # this tool cuts with the spindle forward, M03 (verified: false)
+        wear_offset: 1            # setup sheet assigns wear offset 01 (verified: false)
         nose_radius: 0.008
         lead_angle_deg: 93        # assumed 93 deg holder (verified: false)
         included_angle_deg: 35

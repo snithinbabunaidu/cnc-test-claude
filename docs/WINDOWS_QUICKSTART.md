@@ -13,8 +13,9 @@ The browser connects only to a local server. It does not require a website accou
 
 Select **Manual requirements / demo** in Local AI setup and save. Open **Requirements (manual)**,
 click **Load simple demo**, then **Start job**. Inspect 3D simulation, Verification, Requirements,
-and Plan. In Review & export, confirm the four review items and enter your name to enable NC export.
-An unreviewed diagnostic bundle is also available for investigation.
+and Plan. The demo ends in a **Question**, because the machine profile and cutting limits are not yet
+confirmed for your machine; NC export stays locked. The diagnostic bundle, which includes the draft
+program, is available. Export unlocks after a **Go** and the four-item review.
 
 ## Read your own drawing locally
 
@@ -46,9 +47,9 @@ requirements in a new job. Expect several minutes per drawing on a laptop GPU, a
 - Playback is at NC motion boundaries; speed is blocks per second, not predicted cycle time.
 - Tool thickness in the viewer is illustrative. The collision engine uses the configured 2D insert/holder envelopes.
 - Full-machine bodies, HEAD2, pick-off, cut-off, live tooling and threading are not qualified here.
-- Corner zones are excluded by the current profile model and reported. Short features may remain unverified.
+- Inside corners may keep the fillet of the tool nose radius; anything more fails. Very short features may remain unverified.
 - The planner does not guarantee minimum machining time or an optimal strategy.
-- A PASS is a conditional result within the model, not a production release. Shop setup confirmation and controlled prove-out remain necessary.
+- A Go is a conditional result within the model, for a supervised first part, not a production release. Shop setup confirmation and controlled prove-out remain necessary.
 - The reference program starts with unknown positions unless established in the NC; generated code assumes the configured reference start.
 - Editing the program, requirements or setup invalidates its review record. Run a new job after changes.
 

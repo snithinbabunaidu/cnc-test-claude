@@ -20,7 +20,8 @@ def approval_valid(result):
 def approve(result, reviewer, nc_hash, acknowledgements):
     report = VerificationReport.model_validate(result.get('verification') or {})
     if result.get('release') != 'PASS' or decide_release(report.checks)[0] != Status.PASS:
-        raise ValueError('Blocking checks must pass before review approval. You can still export a diagnostic bundle.')
+        raise ValueError('Blocking checks must pass before review approval: fix the failures or answer the open '
+                         'questions. You can still export a diagnostic bundle.')
     actual = sha256_text(result.get('nc_text') or '')
     if actual != nc_hash or actual != report.nc_sha256:
         raise ValueError('Program changed since verification. Run verification again.')

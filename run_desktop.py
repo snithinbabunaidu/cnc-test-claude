@@ -18,6 +18,7 @@ def self_test(report_path):
     from swissnc.api.review import approve, approval_valid
     from swissnc.api.app import app
     from swissnc.llm.local import pdf_images
+    from swissnc.verify import verify_program
     import pypdfium2
     from PIL import Image
     import tkinter as tk
@@ -27,19 +28,35 @@ def self_test(report_path):
     probe.destroy()
     result = run_job(JobInputs(DATA / 'self-test', [ROOT / 'examples' / 'simple_step_manifest.json'],
                                options={'provider': 'manual'}), lambda _: None, lambda _: {})
-    assert result.release.value == 'PASS', result.summary
+    # The shipped machine profile is unverified, so the honest answer is a question and no approval.
+    assert result.verification.verdict == 'QUESTION', result.summary
     assert result.verification.simulation['moves']
+    acknowledgements = ['drawing', 'simulation', 'setup', 'evaluation_only']
+    try:
+        approve(result.model_dump(mode='json'), 'Build self-test', result.verification.nc_sha256, acknowledgements)
+        raise AssertionError('an unverified machine profile was approved')
+    except ValueError:
+        pass
+    # Exercise approval integrity against a copy of the profile marked verified, for this test only.
     saved = result.model_dump(mode='json')
-    saved['approval'] = approve(saved, 'Build self-test', result.verification.nc_sha256,
-                                ['drawing', 'simulation', 'setup', 'evaluation_only'])
+    machine = saved['machine_snapshot']  # the JSON form, which is what approval hashes
+    machine['verified'] = True
+    for material in machine['materials'].values():
+        material['verified'] = True
+    checked = verify_program(result.nc_text, result.manifest, assume_start_at_reference=True, include_playback=True,
+                             machine_override=machine)
+    assert checked.verdict == 'GO', checked.verdict_reasons
+    saved.update(verification=checked.model_dump(mode='json'), release=checked.release.value)
+    saved['approval'] = approve(saved, 'Build self-test', checked.nc_sha256, acknowledgements)
     assert approval_valid(saved)
     saved['nc_text'] += '(changed)'
     assert not approval_valid(saved)
     assert (ROOT / 'frontend' / 'studio.js').exists()
     report = {'passed': True, 'version': '0.2.0', 'frozen': bool(getattr(sys, 'frozen', False)),
-              'moves': len(result.verification.simulation['moves']), 'release': result.release.value,
+              'moves': len(result.verification.simulation['moves']), 'verdict': result.verification.verdict,
               'nc_sha256': result.verification.nc_sha256, 'data_dir': str(DATA),
-              'checks': ['bundled imports', 'asset paths', 'offline planning', 'postprocessor', 'verification', 'playback', 'approval integrity'],
+              'checks': ['bundled imports', 'asset paths', 'offline planning', 'postprocessor', 'verification', 'playback',
+                         'unverified machine cannot be approved', 'approval integrity'],
               'not_tested': ['live local-model inference', 'physical machine', 'Windows code signing']}
     Path(report_path).write_text(json.dumps(report, indent=2), encoding='utf-8')
 

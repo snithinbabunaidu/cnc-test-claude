@@ -22,12 +22,24 @@ ACK = ['drawing', 'simulation', 'setup', 'evaluation_only']
 
 
 @pytest.fixture
-def completed(tmp_path):
+def completed(tmp_path, monkeypatch, verified_machine):
+    # Approval needs a go, and a go needs a machine profile marked verified (test only).
+    monkeypatch.setattr('swissnc.orchestrator.load_machine', lambda _: copy.deepcopy(verified_machine))
     result = run_job(JobInputs(tmp_path / 'job', [ROOT / 'examples/simple_step_manifest.json'],
                                options={'provider': 'manual'}), lambda _: None, lambda _: {})
     assert result.error is None
     assert result.release == Status.PASS, result.summary
+    assert result.verification.verdict == 'GO'
     return result
+
+
+def test_unverified_machine_ends_in_a_question_and_cannot_be_approved(tmp_path):
+    result = run_job(JobInputs(tmp_path / 'job', [ROOT / 'examples/simple_step_manifest.json'],
+                               options={'provider': 'manual'}), lambda _: None, lambda _: {})
+    assert result.verification.verdict == 'QUESTION'
+    assert result.summary.startswith('Question')
+    with pytest.raises(ValueError, match='Blocking'):
+        approve(result.model_dump(mode='json'), 'Machinist', result.verification.nc_sha256, ACK)
 
 
 def test_playback_is_bound_to_verification_and_has_stock_removal(completed):
@@ -127,9 +139,9 @@ def test_metric_dimensions_convert_without_changing_original():
     assert manifest.unit == 'mm' and manifest.stock_diameter.value == 25.4
 
 
-def test_metric_nc_and_unknown_tools_do_not_pass(completed):
+def test_metric_nc_and_unknown_tools_do_not_pass(completed, verified_machine):
     for nc in (completed.nc_text.replace('G20', 'G21'), completed.nc_text.replace('T100', 'T900').replace('T01;', 'T09;')):
-        report = verify_program(nc, completed.manifest, assume_start_at_reference=True)
+        report = verify_program(nc, completed.manifest, assume_start_at_reference=True, machine_override=verified_machine)
         assert report.release != Status.PASS
         assert report.by_id('model_scope').status == Status.UNSUPPORTED
 

@@ -276,13 +276,19 @@ class Fanuc18iTBPost:
                 self.comment(f"rough {len(levels)} passes of {op.doc_radial:.4f} radial, allowance x{allow_x:.4f} z{allow_z:.4f}")
                 self.rapid(x=clear_x, z=z_air, comment="approach clearance in front of face")
                 n_samp = max(50, int((z_end - z_air) / 0.002))
+                # A pass stops short of a step and leaves that material for later. Stop only that far below
+                # the level that the finish pass still stays within the setup's depth limit. Roughing further
+                # than needed would thin the bar that goes back into the guide bushing.
+                spare = (float(c.setup.get("max_radial_doc", 0.040)) - float(op.doc_radial) - allow_x / 2.0
+                         - float(c.setup.get("stock_tolerance", 0.0)) / 2.0 - 0.0002)
+                step_margin = min(rn, max(spare, 0.0))
                 for k, lv in enumerate(levels, start=1):
                     # cut along +Z while the allowance profile (plus nose) stays below this level
                     z_stop = z_end
                     for j in range(n_samp + 1):
                         zq = z_air + (z_end - z_air) * j / n_samp
                         rq = profile_r(prof, zq - allow_z) if zq - allow_z >= prof[0][0] else None
-                        if rq is not None and rq + allow_x / 2.0 + rn >= lv - 1e-9:
+                        if rq is not None and rq + allow_x / 2.0 + step_margin >= lv - 1e-9:
                             z_stop = zq - rn
                             break
                     if z_stop <= z_air + 1e-6:

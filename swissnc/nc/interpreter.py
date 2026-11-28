@@ -27,7 +27,7 @@ from .parser import Block, Program
 
 MotionKind = Literal[
     "rapid", "feed", "arc", "dwell", "tool_change", "spindle", "coolant",
-    "ref_return", "end", "unsupported", "note",
+    "ref_return", "end", "unsupported", "uncertain", "note",
 ]
 
 
@@ -64,6 +64,8 @@ class Motion:
     s_clamp_rpm: float | None = None
     spindle: str | None = None
     tool: int | None = None
+    offset: int | None = None  # wear offset in effect
+    coolant: bool | None = None
     comp: str | None = None
     arc: dict | None = None  # {"cw": bool, "center": (x_dia, z), "radius": r}
     expanded_from: str | None = None  # e.g. "G71 rough pass 3 of 9"
@@ -243,6 +245,9 @@ class Interpreter:
 
             # ---- M codes: semantics come from the machine profile; generic FANUC otherwise
             for m in mcodes:
+                if m in (98, 99):
+                    out.append(Motion("unsupported", blk, note=f"M{m}: subprogram calls and returns are not modeled"))
+                    continue
                 spec = self.extra_m.get(m)
                 if spec is None and not self.extra_m:
                     spec = _GENERIC_M.get(m)
@@ -344,7 +349,8 @@ class Interpreter:
             expanded_from: str | None = None, note: str | None = None) -> Motion:
         return Motion(kind, blk, start=start, end=end, feed=st.feed if kind != "rapid" else None,
                       feed_mode=st.feed_mode, css=st.css, s_value=st.s_value, s_clamp_rpm=st.s_clamp_rpm,
-                      spindle=st.spindle, tool=st.tool, comp=st.comp, expanded_from=expanded_from, note=note)
+                      spindle=st.spindle, tool=st.tool, offset=st.offset, coolant=st.coolant, comp=st.comp,
+                      expanded_from=expanded_from, note=note)
 
     def _arc(self, blk: Block, start, end, st: ModalState) -> Motion:
         cw = st.motion == "G02"
@@ -600,6 +606,12 @@ class Interpreter:
         sub = replace(st)
         x, z = sub.x_dia, sub.z
         motion = sub.motion or "G01"
+        if not any(b.has("F") for b in pblocks):
+            # The FANUC manual says an F word in the G71 block does not apply to G70. Which feed the
+            # control then uses has not been confirmed on this machine.
+            ev.append(Motion("uncertain", blk, note=(
+                f"G70 with no feed between its P and Q blocks: simulated at the earlier modal F{sub.feed}; "
+                "confirm what this control does")))
         for b in pblocks:
             for g in b.g_codes():
                 if g in _MOTION_G:

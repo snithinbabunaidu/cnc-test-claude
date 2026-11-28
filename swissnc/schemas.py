@@ -213,6 +213,11 @@ class VerificationReport(BaseModel):
     checks: list[CheckResult] = Field(default_factory=list)
     release: Status = Status.NOT_RUN
     release_reasons: list[str] = Field(default_factory=list)
+    # What the tool tells a person: NO_GO (a check failed), QUESTION (something is unknown or
+    # unconfirmed) or GO (for a supervised first part, within what is listed in not_covered).
+    verdict: Literal["GO", "NO_GO", "QUESTION"] = "QUESTION"
+    verdict_reasons: list[str] = Field(default_factory=list)
+    not_covered: list[str] = Field(default_factory=list)
     backplot_svg: Optional[str] = None
     profile_deviation_max_in: Optional[float] = None
     software_version: str = ""

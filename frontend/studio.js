@@ -234,13 +234,15 @@
       $('reference-report').replaceChildren();
       const reference = r.reference_verification;
       if (reference) {
-        paragraph($('reference-report'), `Generated: ${r.verification.release} · Reference: ${reference.release}`);
+        paragraph($('reference-report'), `Generated: ${r.verification.verdict || r.verification.release} · Reference: ${reference.verdict || reference.release}`.replace(/NO_GO/g, 'NO-GO'));
         paragraph($('reference-report'), 'Reference audit begins with an unknown machine position. Generated code assumes the configured reference position. These are not identical starting conditions.', 'hint');
         for (const check of reference.checks) paragraph($('reference-report'), `${check.status} · ${check.title}: ${check.summary}`);
       } else paragraph($('reference-report'), 'No reference program supplied. Attach one .nc file alongside the drawing to audit both.');
       $('approve-job').disabled = r.release !== 'PASS' || !!r.approval;
       $('approval-status').textContent = r.approval ? `Reviewed by ${r.approval.reviewer} · ${new Date(r.approval.at).toLocaleString()} · exact NC ${r.approval.nc_sha256.slice(0,12)}`
-        : r.release === 'PASS' ? 'Automated checks passed within the stated model. Complete the review above to enable NC export.' : 'Approval is blocked. See Verification for the reasons; a diagnostic bundle remains available.';
+        : r.release === 'PASS' ? 'Go for a supervised first part within the stated model. Complete the review above to enable NC export.'
+        : r.verification?.verdict === 'QUESTION' ? 'Approval is locked until the open questions under Verification are answered. A diagnostic bundle remains available.'
+        : 'Approval is blocked. See Verification for the reasons; a diagnostic bundle remains available.';
       $('bundle-link').href = `/api/jobs/${job.id}/bundle`;
     }
   };

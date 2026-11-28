@@ -146,9 +146,9 @@ Motion only: no acceleration, spin-up, M-code actions, cut-off or pick-off. Rapi
 - A single full-depth pass would be about 1.1 min of motion. It needs 0.088 to 0.127 in radial
   depth of cut in 440C. The shop must say whether tool, finish and support allow it. Spindle power
   looks adequate (rule-of-thumb estimate about 0.5 kW against a 5.5 kW rating).
-- Found while estimating: `Interpreter._g71` does not carry its F word forward, so the G70 finish
-  pass runs at the facing feed (0.001). F is modal on FANUC, so 0.002 is likely correct. Check the
-  manual, then fix.
+- Correction: an earlier version called the 0.001 finish feed a likely simulator bug. The FANUC
+  0i-TC manual says an F word in the G71 block does not apply to G70, so the 116 s and 8.4 min
+  figures are the better estimate. Confirm on this machine.
 - For comparison only: the generated no-key program takes 3.2 min but leaves features unmade.
 
 ## Where AI goes

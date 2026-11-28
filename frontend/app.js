@@ -10,7 +10,11 @@
     PASS: "badge-pass", FAIL: "badge-fail", WARN: "badge-warn",
     UNKNOWN: "badge-neutral", UNSUPPORTED: "badge-neutral", NOT_RUN: "badge-neutral",
     queued: "badge-neutral", running: "badge-info", waiting_for_answers: "badge-warn", done: "badge-pass", failed: "badge-fail",
+    GO: "badge-pass", NO_GO: "badge-fail", QUESTION: "badge-warn",
   };
+  const VERDICT_LABEL = { GO: "Go · first part", NO_GO: "No-go", QUESTION: "Question" };
+  // The job list only carries the release status; it maps one to one onto the verdict.
+  const verdictOfRelease = (release) => ({ PASS: "GO", FAIL: "NO_GO", UNKNOWN: "QUESTION", UNSUPPORTED: "QUESTION" })[release];
 
   const FEATURE_KINDS = ["face", "od_cylinder", "shoulder", "chamfer", "groove", "neck", "flange", "taper", "radius", "thread", "knurl", "cross_hole", "axial_hole", "flat", "slot", "cutoff", "other"];
   const FEATURE_NUM_FIELDS = ["z_start", "z_end", "diameter", "diameter_end"];
@@ -436,7 +440,8 @@
     if (!jobs.length) ul.appendChild(el("li", { class: "hint", text: "No jobs yet." }));
     jobs.forEach((j) => {
       const badge = el("span");
-      setBadge(badge, j.status === "done" && j.release ? j.release : j.status.replace(/_/g, " "), STATUS_CLASS[j.status === "done" && j.release ? j.release : j.status]);
+      const verdict = j.status === "done" ? verdictOfRelease(j.release) : undefined;
+      setBadge(badge, verdict ? VERDICT_LABEL[verdict] : j.status.replace(/_/g, " "), STATUS_CLASS[verdict || j.status]);
       const li = el("li", { class: j.id === state.jobId ? "active" : "", onclick: () => selectJob(j.id) }, [
         el("div", { class: "row" }, [el("span", { class: "jid", text: j.id }), badge]),
         el("div", { class: "row" }, [el("span", { class: "jsum", text: j.summary || `${j.mode} | ${j.stage}` }), el("span", { class: "hint", text: fmtTime(j.created) })]),
@@ -636,7 +641,8 @@
     const r = job.result;
     const v = r.verification || null;
     const release = r.release || (v && v.release) || "NOT_RUN";
-    setBadge($("#release-badge"), release.replace(/_/g, " "), STATUS_CLASS[release] || "badge-neutral");
+    const verdict = (v && v.verdict) || verdictOfRelease(release);
+    setBadge($("#release-badge"), VERDICT_LABEL[verdict] || release.replace(/_/g, " "), STATUS_CLASS[verdict || release] || "badge-neutral");
     $("#result-summary").textContent = r.summary || "";
     $("#result-summary").appendChild(el("div", { class: "hint", text: `iterations: ${r.iterations || 0}` + (v && v.machine_id ? `  |  machine: ${v.machine_id}` : "") }));
 
@@ -651,9 +657,18 @@
     const tbody = $("#checks-table tbody");
     tbody.innerHTML = "";
     const reasons = $("#release-reasons");
-    reasons.textContent = v && v.release_reasons && v.release_reasons.length ? "Release reasons: " + v.release_reasons.join("; ") : "";
+    reasons.innerHTML = "";
+    const list = (title, items) => {
+      if (!items || !items.length) return;
+      reasons.appendChild(el("p", { text: title }));
+      reasons.appendChild(el("ul", null, items.map((item) => el("li", { text: item }))));
+    };
+    if (v) {
+      list(verdict === "QUESTION" ? "Answer these before this program can be approved:" : "Why it is a no-go:", v.verdict_reasons);
+      list("Not covered by this verdict:", v.not_covered);
+    }
     if (v && v.profile_deviation_max_in !== null && v.profile_deviation_max_in !== undefined) {
-      reasons.textContent += `  |  max profile deviation ${fmtNum(v.profile_deviation_max_in)} in`;
+      reasons.appendChild(el("p", { text: `Max profile deviation ${fmtNum(v.profile_deviation_max_in)} in` }));
     }
     (v ? v.checks : []).forEach((c) => {
       const badge = el("span");

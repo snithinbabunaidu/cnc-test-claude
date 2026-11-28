@@ -60,18 +60,21 @@ try:
         result = job['result']
         if args.live:
             (ROOT / 'dist/live-model-result.json').write_text(json.dumps(result, indent=2))
-        assert result['release'] == 'PASS', job
+        # The shipped machine profile is unverified: the run must end in a question, never an approval.
+        # (A live-model run may also end in a no-go.)
+        verdict = result['verification']['verdict']
+        assert verdict == 'QUESTION' or (args.live and verdict == 'NO_GO'), job
         assert client.get(f'/api/jobs/{job_id}/nc').status_code == 409
-        client.post(f'/api/jobs/{job_id}/approve', json={'reviewer': 'Packaged synthetic QA',
+        approval = client.post(f'/api/jobs/{job_id}/approve', json={'reviewer': 'Packaged synthetic QA',
             'nc_sha256': result['verification']['nc_sha256'],
-            'acknowledgements': ['drawing', 'simulation', 'setup', 'evaluation_only']}).raise_for_status()
-        assert client.get(f'/api/jobs/{job_id}/nc').text == result['nc_text']
+            'acknowledgements': ['drawing', 'simulation', 'setup', 'evaluation_only']})
+        assert approval.status_code == 409, approval.text
         assert client.get(f'/api/jobs/{job_id}/bundle').content.startswith(b'PK')
-        report = {'passed': True, 'job_id': job_id, 'release': result['release'],
+        report = {'passed': True, 'job_id': job_id, 'verdict': verdict,
                   'moves': len(result['verification']['simulation']['moves']),
                   'checks': ['packaged HTTP startup', 'help and assets', 'synthetic examples only',
-                             'job submission', 'simulation', 'export blocked before approval',
-                             'exact NC export after approval', 'diagnostic bundle']}
+                             'job submission', 'simulation', 'export blocked',
+                             'approval refused while the machine is unverified', 'diagnostic bundle']}
         (ROOT / 'dist' / ('frozen-live-test.json' if args.live else 'frozen-http-test.json')).write_text(json.dumps(report, indent=2))
         print(json.dumps(report, indent=2))
 finally:

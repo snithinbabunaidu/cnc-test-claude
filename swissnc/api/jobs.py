@@ -479,6 +479,8 @@ def fake_pipeline(inputs: JobInputs, emit, ask) -> JobResult:
         ],
         release=Status.FAIL,
         release_reasons=["profile: Chamfer start diameter deviates 0.012 in from the manifest."],
+        verdict="NO_GO",
+        verdict_reasons=["Finished profile: chamfer start diameter deviates 0.012 in from the manifest."],
         backplot_svg=SAMPLE_SVG,
         profile_deviation_max_in=0.012,
         software_version="fake",

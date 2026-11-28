@@ -30,8 +30,10 @@ with a key, the drawing and the requirements are sent to the model provider.
    overall length.
 3. Choose Generate and start the job.
 4. Read the result top to bottom:
-   - the release badge: PASS means every blocking check passed within the model; FAIL, UNKNOWN or
-     UNSUPPORTED means do not run it, and the reasons are listed;
+   - the verdict badge: **Go · first part** means every blocking check passed within the model;
+     **No-go** means a check failed; **Question** means something is unknown or unconfirmed and must be
+     answered first. Only a go can be approved. With the shipped, unverified machine profile every
+     passing program ends in a question;
    - the Verification tab: one row per check, expandable to findings with block numbers (N...);
    - "declared unfulfilled" features: the planner decided the setup's tool cannot make them (for
      example a shoulder whose diameter drops along +Z needs a grooving or back-turning tool). The
@@ -42,8 +44,10 @@ with a key, the drawing and the requirements are sent to the model provider.
      placed inside your shop's proven wrapper (G120, collet, waits, cut-off, pick-off), see
      `templates/star_head1_wrapper.nc`.
 5. Before running on the machine: confirm every `verified: false` line in
-   `machines/star_sv32jii_fanuc18itb.yaml` (coolant M code, T code format, spindle limit, tool
-   holder lead angle, safe start position). The verifier is only as right as that file.
+   `machines/star_sv32jii_fanuc18itb.yaml` (coolant M code, T code format, allowed M codes,
+   decimal-point setting, spindle limit, tool spindle direction and wear offset, depth-of-cut limits,
+   tool holder lead angle, safe start position) and the material's cutting limits. Only then set
+   `verified: true`; the checker is only as right as that file.
 
 ## Audit an existing program (no key)
 
@@ -68,7 +72,8 @@ final program independently. The model never writes G-code and never decides rel
 Rough cost per generate job with the default model: a few dollars; with `SWISSNC_MODEL=claude-sonnet-5`
 well under a dollar. The usage log is shown at the end of each job.
 
-## What a PASS does not cover
+## What a go does not cover
 
-Tool offsets, insert condition, chatter, deflection of long thin sections, chip control, surface
-finish, and everything on the sub-spindle side. Touch off, single-block the first part, measure it.
+Whether the drawing was read correctly, offset values, insert condition, chatter, deflection of long
+thin sections, chip control, surface finish, 3D machine collisions and everything on the sub-spindle
+side. Touch off, single-block the first part, measure it.

@@ -13,7 +13,7 @@ from .post.fanuc18itb import post_process
 from .requirements import inches
 from .schemas import CheckResult, Finding, JobResult, JobStage, PipelineEvent, RequirementsManifest, Status
 from .settings import read_settings
-from .verify import decide_release, load_machine, report_markdown, verify_program
+from .verify import finalize, load_machine, report_markdown, verify_program
 
 DRAWING_EXT = {'.pdf', '.png', '.jpg', '.jpeg'}
 NC_EXT = {'.nc', '.txt'}
@@ -148,12 +148,12 @@ def run_job(inputs: JobInputs, emit, ask) -> JobResult:
                     critique = None
                     report.checks.append(review_check('ai_review', 'Independent NC review', None, str(e)))
                     log(f'NC review failed: {e}')
-            report.release, report.release_reasons = decide_release(report.checks)
+            finalize(report)
             result.verification = report
             save(f'verification_v{iteration}.md', report_markdown(report))
             for check in report.checks:
                 log(f'{check.status.value}: {check.title}: {check.summary}')
-            if report.release == Status.PASS or not model_planner:
+            if report.verdict != 'NO_GO' or not model_planner:  # a question cannot be fixed by replanning
                 break
         if inputs.mode == 'generate' and ncs:
             event(JobStage.verify, 'Auditing the reference NC separately against the same requirements')
@@ -163,7 +163,15 @@ def run_job(inputs: JobInputs, emit, ask) -> JobResult:
             result.reference_verification = verify_program(reference, manifest, inputs.machine_id, inputs.setup_id, machine_override=machine)
             save('reference_verification.md', report_markdown(result.reference_verification))
         result.release = report.release
-        result.summary = ('Ready for human simulation review' if report.release == Status.PASS else 'Review blocked: ' + '; '.join(report.release_reasons[:3]))
+        reasons = report.verdict_reasons
+        if report.verdict == 'GO':
+            result.summary = 'Go for a supervised first part, after human review'
+        elif report.verdict == 'QUESTION':
+            result.summary = f'Question: {len(reasons)} item(s) to answer before this program can be approved'
+        else:
+            result.summary = 'No-go: ' + reasons[0].rstrip('.')
+            if len(reasons) > 1:
+                result.summary += f' (and {len(reasons) - 1} more)'
         result.summary += '. HEAD1 turning evaluation; not a production machine release.'
         event(JobStage.gate, result.summary)
         save('result.json', result)
