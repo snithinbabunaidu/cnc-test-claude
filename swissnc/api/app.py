@@ -10,25 +10,33 @@ import json
 import os
 import queue
 import re
+import io
+import zipfile
+from urllib.parse import urlsplit
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .jobs import DEFAULT_MACHINE_ID, JobStore
+from .review import approve, approval_valid
+from .local_setup import start_pull, progress
+from ..paths import ROOT, DATA
+from ..settings import Settings, read_settings, save_settings
+from ..llm.local import model_status
+from ..verify import load_machine
 
-ROOT = Path(__file__).resolve().parents[2]
 FRONTEND_DIR = ROOT / "frontend"
 MACHINES_DIR = ROOT / "machines"
-DATA_DIR = ROOT / "data" / "jobs"
+DATA_DIR = DATA / "jobs"
 EXAMPLES_DIR = ROOT / "examples"
 
 # .json is accepted so the UI can attach a RequirementsManifest (manifest.json) typed
 # in the manual requirements form, or an existing manifest dropped by the user.
-ALLOWED_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".step", ".stp", ".nc", ".txt", ".json"}
+ALLOWED_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".nc", ".txt", ".json"}
 EXAMPLE_EXT = {".json", ".nc"}
 MAX_FILE_BYTES = 50 * 1024 * 1024
 UPLOAD_CHUNK = 1024 * 1024
@@ -38,6 +46,12 @@ MODES = ("generate", "audit")
 class AnswersBody(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
     proceed_with_defaults: bool = False
+
+
+class ApprovalBody(BaseModel):
+    reviewer: str = Field(min_length=1, max_length=120)
+    nc_sha256: str
+    acknowledgements: list[str]
 
 
 def _safe_filename(name: str) -> str:
@@ -59,9 +73,24 @@ def _sse(payload: dict, event_id: Optional[int] = None) -> str:
 
 def create_app(store: Optional[JobStore] = None) -> FastAPI:
     store = store or JobStore(DATA_DIR)
-    app = FastAPI(title="swissnc", version="0.1.0")
+    app = FastAPI(title="SwissNC Evaluation", version="0.2.0")
     app.state.store = store
     api = APIRouter(prefix="/api")
+
+    @app.middleware('http')
+    async def local_only(request: Request, call_next):
+        host = request.url.hostname
+        if host not in ('127.0.0.1', 'localhost', 'testserver'):
+            return JSONResponse({'detail': 'Local access only'}, status_code=403)
+        origin = request.headers.get('origin')
+        if request.method not in ('GET', 'HEAD', 'OPTIONS') and origin:
+            parsed = urlsplit(origin)
+            if parsed.netloc != request.headers.get('host'):
+                return JSONResponse({'detail': 'Cross-origin changes are not allowed'}, status_code=403)
+        response = await call_next(request)
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        return response
 
     def _job(job_id: str):
         job = store.get(job_id)
@@ -72,15 +101,50 @@ def create_app(store: Optional[JobStore] = None) -> FastAPI:
     # -- config ---------------------------------------------------------------
     @api.get("/config")
     def get_config():
+        settings = read_settings()
         return {
-            "model": os.environ.get("SWISSNC_MODEL", "claude-fable-5-1"),
-            "api_key_configured": bool(os.environ.get("ANTHROPIC_API_KEY")),
+            "model": settings.model,
+            "api_key_configured": settings.provider == 'ollama',
+            "settings": settings.model_dump(),
+            "version": '0.2.0',
+            "data_dir": str(DATA),
             "machine_ids": _machine_ids(),
             "default_machine_id": DEFAULT_MACHINE_ID,
             "fake_pipeline": os.environ.get("SWISSNC_FAKE_PIPELINE") == "1",
             "allowed_extensions": sorted(ALLOWED_EXT),
             "max_file_bytes": MAX_FILE_BYTES,
         }
+
+    @api.get('/local-model')
+    def local_model():
+        return model_status()
+
+    @api.get('/help')
+    def quickstart():
+        return PlainTextResponse((ROOT / 'docs' / 'WINDOWS_QUICKSTART.md').read_text(encoding='utf-8'))
+
+    @api.put('/settings')
+    def update_settings(settings: Settings):
+        save_settings(settings)
+        return settings.model_dump()
+
+    @api.post('/local-model/download')
+    def download_model(settings: Settings):
+        try:
+            start_pull(settings.model)
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+        return {'ok': True}
+
+    @api.get('/local-model/download')
+    def download_status():
+        return progress()
+
+    @api.get('/machines/{machine_id}')
+    def machine_profile(machine_id: str):
+        if machine_id not in _machine_ids():
+            raise HTTPException(404, 'Machine profile not found')
+        return load_machine(machine_id)
 
     # -- examples (read-only) ---------------------------------------------------
     @api.get("/examples")
@@ -120,17 +184,36 @@ def create_app(store: Optional[JobStore] = None) -> FastAPI:
         notes: str = Form(""),
         machine_id: str = Form(DEFAULT_MACHINE_ID),
         mode: str = Form("generate"),
+        setup_id: str = Form('default'),
     ):
         if mode not in MODES:
             raise HTTPException(400, f"mode must be one of {MODES}")
         if not files:
             raise HTTPException(400, "at least one file is required")
+        if len(files) > 12:
+            raise HTTPException(400, 'At most 12 files per job')
+        if machine_id not in _machine_ids():
+            raise HTTPException(400, 'Select an available machine profile')
+        if setup_id not in load_machine(machine_id).get('setups', {}):
+            raise HTTPException(400, 'Select an available machine setup')
+        if any(j['status'] in ('queued', 'running', 'waiting_for_answers') for j in store.list()):
+            raise HTTPException(409, 'Finish the current job before starting another.')
+        settings = read_settings()
+        if settings.provider == 'ollama':
+            status = await asyncio.to_thread(model_status)
+            if not status['connected']:
+                raise HTTPException(400, status['error'])
+            installed = set(status['models'])
+            for selected in (settings.model, settings.reviewer_model):
+                if selected and selected not in installed and selected + ':latest' not in installed:
+                    raise HTTPException(400, f'Model {selected} is not installed. Download it from Local AI setup first.')
         for f in files:
             ext = Path(f.filename or "").suffix.lower()
             if ext not in ALLOWED_EXT:
                 raise HTTPException(400, f"unsupported file type '{ext or '(none)'}' for {f.filename!r}; allowed: {sorted(ALLOWED_EXT)}")
 
-        job = store.create(notes=notes.strip(), machine_id=(machine_id or DEFAULT_MACHINE_ID).strip(), mode=mode)
+        job = store.create(notes=notes.strip(), machine_id=machine_id, mode=mode,
+                           options=settings.model_dump(), setup_id=setup_id)
         saved: list[Path] = []
         try:
             for f in files:
@@ -213,6 +296,8 @@ def create_app(store: Optional[JobStore] = None) -> FastAPI:
         nc = (job.result or {}).get("nc_text")
         if not nc:
             raise HTTPException(404, "no NC program for this job")
+        if not approval_valid(job.result or {}):
+            raise HTTPException(409, 'Complete human simulation review before exporting NC. Diagnostic ZIP is available separately.')
         return PlainTextResponse(nc, headers={"Content-Disposition": f'inline; filename="{job.id}.nc"'})
 
     @api.get("/jobs/{job_id}/report")
@@ -223,9 +308,50 @@ def create_app(store: Optional[JobStore] = None) -> FastAPI:
             raise HTTPException(404, "no verification report for this job")
         return JSONResponse(report)
 
+    @api.get('/jobs/{job_id}/inputs/{name}')
+    def get_input(job_id: str, name: str):
+        job = _job(job_id)
+        path = next((p for p in job.files if p.name == name), None)
+        if path is None or not path.is_file():
+            raise HTTPException(404, 'Input not found')
+        media = {'.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'}
+        return FileResponse(path, media_type=media.get(path.suffix.lower(), 'text/plain'))
+
+    @api.post('/jobs/{job_id}/approve')
+    def approve_job(job_id: str, body: ApprovalBody):
+        job = _job(job_id)
+        if job.status != 'done' or not job.result:
+            raise HTTPException(409, 'Job has not completed')
+        with store._lock:
+            try:
+                job.result['approval'] = approve(job.result, body.reviewer, body.nc_sha256, body.acknowledgements)
+            except ValueError as e:
+                raise HTTPException(409, str(e))
+            store._persist(job)
+        return job.result['approval']
+
+    @api.get('/jobs/{job_id}/bundle')
+    def bundle(job_id: str):
+        job = _job(job_id)
+        if not job.finished:
+            raise HTTPException(409, 'Wait for the job to finish')
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr('READ_ME.txt', 'SwissNC engineering evaluation bundle. Programs are diagnostic drafts unless a matching review record is present.\n'
+                             'HEAD1 turning only. No production release, no full-machine collision model, no HEAD2.\n'
+                             'Includes original drawings and material notes. Share only with intended reviewers.\n')
+            archive.writestr('job.json', json.dumps(job.public_dict(), indent=2))
+            for folder in ('inputs', 'artifacts'):
+                for path in sorted((job.dir / folder).glob('*')):
+                    if path.is_file():
+                        archive.write(path, f'{folder}/{path.name}')
+            if job.result:
+                archive.writestr('latest_result.json', json.dumps(job.result, indent=2))
+        return Response(buf.getvalue(), media_type='application/zip',
+                        headers={'Content-Disposition': f'attachment; filename="SwissNC-{job.id}-review.zip"'})
+
     app.include_router(api)
 
-    FRONTEND_DIR.mkdir(parents=True, exist_ok=True)
     app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
     return app
 

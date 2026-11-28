@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -16,15 +17,18 @@ from . import __version__
 from .checks import core as C
 from .nc.interpreter import Interpreter
 from .nc.parser import parse_program
-from .schemas import CheckResult, RequirementsManifest, Status, VerificationReport
+from .schemas import CheckResult, Finding, RequirementsManifest, Status, VerificationReport
+from .paths import ROOT
+from .sim.playback import playback_data
 from .sim.backplot import backplot_svg
 from .sim.turning2d import Stock, ToolEnvelope, TurningSimulator
 
-ROOT = Path(__file__).resolve().parent.parent
 MACHINES_DIR = ROOT / "machines"
 
 
 def load_machine(machine_id: str) -> dict:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", machine_id):
+        raise ValueError("Invalid machine profile ID")
     p = MACHINES_DIR / f"{machine_id}.yaml"
     if not p.exists():
         raise FileNotFoundError(f"machine profile {machine_id} not found in {MACHINES_DIR}")
@@ -52,11 +56,14 @@ def sha256_text(s: str) -> str:
 def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_id: str = "star_sv32jii_fanuc18itb",
                    setup_id: str = "default", stock_diameter: float | None = None, stock_front_z: float | None = None,
                    covered_feature_ids: set[str] | None = None, title: str = "",
-                   assume_start_at_reference: bool = False, unfulfilled: dict[str, str] | None = None) -> VerificationReport:
+                   assume_start_at_reference: bool = False, unfulfilled: dict[str, str] | None = None,
+                   include_playback: bool = False, machine_override: dict | None = None) -> VerificationReport:
     """assume_start_at_reference: for programs we generate, the wrapper leaves the axes at the
     setup's reference position, so the first move is verifiable. For foreign programs the
     start position stays UNKNOWN unless the caller asserts it."""
-    machine = load_machine(machine_id)
+    machine = machine_override or load_machine(machine_id)
+    # YAML M-code keys are integers; JSON persistence converts them to strings.
+    machine_hash = sha256_text(json.dumps(json.loads(json.dumps(machine)), sort_keys=True))
     setup = (machine.get("setups") or {}).get(setup_id) or {}
     if stock_diameter is None:
         stock_diameter = (manifest.stock_diameter.value if (manifest and manifest.stock_diameter) else float(setup.get("stock_diameter", 0.375)))
@@ -97,6 +104,21 @@ def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_
         C.check_requirements_quality(manifest),
         C.check_rpm_at_diameter(res, machine, material),
     ]
+    gaps = []
+    known_tools = {int(t['number']) for t in setup.get('tools', []) if t.get('type') == 'od_turning'}
+    for m in res.motions:
+        if m.is_move() and m.start != m.end and m.tool not in known_tools:
+            gaps.append(Finding(block=m.label, message=f"Tool {m.tool} has no qualified turning envelope in this setup."))
+        if m.is_move() and m.comp in ('G41', 'G42'):
+            gaps.append(Finding(block=m.label, message="Imported G41/G42 compensation is not geometrically modeled."))
+        if m.is_move() and m.state and m.state.units == 'mm':
+            gaps.append(Finding(block=m.label, message="Metric NC simulation is not qualified in this inch-only build."))
+    checks.append(CheckResult(id="model_scope", title="Simulation coverage", status=Status.UNSUPPORTED if gaps else Status.PASS,
+                              summary=f"{len(gaps)} unsupported simulation condition(s)" if gaps else "HEAD1 inch turning with configured tool envelopes",
+                              findings=gaps, assumptions=["Linear rapid interpolation; 2D tool/holder contact model; no HEAD2 or workholding body collision checks."]))
+    checks.append(CheckResult(id="machine_calibration", title="Machine calibration", status=Status.WARN if not machine.get('verified') else Status.PASS,
+                              summary="Unconfirmed machine template: engineering evaluation only" if not machine.get('verified') else "Machine profile marked confirmed",
+                              blocks_release=False))
     target = None
     if manifest:
         if unfulfilled:
@@ -108,6 +130,8 @@ def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_
         manifest_sha256=sha256_text(manifest.model_dump_json()) if manifest else "",
         machine_id=machine_id, checks=checks, software_version=__version__,
         backplot_svg=backplot_svg(sim, target, title=title or f"{machine_id} backplot"),
+        machine_sha256=machine_hash, setup_id=setup_id,
+        simulation=playback_data(sim, tools, target) if include_playback else None,
     )
     prof = rep.by_id("profile")
     if prof and prof.status != Status.UNKNOWN:

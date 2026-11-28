@@ -20,7 +20,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 
-import anthropic
 from pydantic import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
@@ -97,6 +96,7 @@ def file_block(path: Path) -> dict:
 class LLM:
     def __init__(self, model: str | None = None, api_key: str | None = None, effort: str = "high",
                  log: Callable[[str], None] | None = None, timeout: float = 1800.0):
+        import anthropic
         self.model = model or os.environ.get("SWISSNC_MODEL", DEFAULT_MODEL)
         self.effort = effort
         self.usage = Usage()
@@ -113,6 +113,7 @@ class LLM:
 
     def _create(self, name: str, **params):
         """One request with structured output, streaming for headroom, fallbacks on."""
+        import anthropic
         t0 = time.time()
         params.setdefault("max_tokens", 64000)
         base = dict(params, model=self.model)

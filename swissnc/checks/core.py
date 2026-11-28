@@ -336,9 +336,10 @@ def _feature_realized(sim: SimResult, f, tol_default: float = 0.001) -> bool:
     devs = compare_profile(sim, target, step=0.002)
     if not devs:
         return False
-    # ignore the two end samples where the neighbouring feature's wall dominates
-    inner = devs[1:-1] if len(devs) > 3 else devs
-    return all(abs(d.dev) <= tol + 1e-9 for d in inner)
+    # Use the same explicitly reported nose-corner exclusion as check_profile.
+    # A feature too short to have measurable interior does not count as covered.
+    inner = [d for d in devs if f.z_start.value + .010 < d.z < f.z_end.value - .010]
+    return bool(inner) and all(abs(d.dev) <= tol + 1e-9 for d in inner)
 
 
 def check_feature_coverage(manifest: RequirementsManifest | None, covered_ids: set[str] | None, sim: SimResult | None = None,
@@ -379,14 +380,16 @@ def check_requirements_quality(manifest: RequirementsManifest | None) -> CheckRe
         return CheckResult(id="requirements", title="Requirements completeness", status=Status.UNKNOWN, summary="no manifest")
     findings = []
     for f in manifest.features:
-        for name in ("z_start", "z_end", "diameter", "length", "depth"):
+        if f.kind == 'face' and f.z_start is None and f.z_end is None:
+            findings.append(Finding(block=None, message=f"{f.id}: face axial position is missing; provide z_start or z_end from the drawing", severity="error"))
+        for name in ("z_start", "z_end", "diameter", "diameter_end", "length", "depth", "radius"):
             d = getattr(f, name, None)
             if d is not None and d.source == "assumed":
-                findings.append(Finding(block=None, message=f"{f.id}.{name} = {d.value} is ASSUMED ({d.note or 'no note'})", severity="warning"))
+                findings.append(Finding(block=None, message=f"{f.id}.{name} = {d.value} is ASSUMED ({d.note or 'no note'})", severity="error"))
             if d is not None and d.confidence < 0.7:
-                findings.append(Finding(block=None, message=f"{f.id}.{name} = {d.value} low confidence {d.confidence:.2f}", severity="warning"))
+                findings.append(Finding(block=None, message=f"{f.id}.{name} = {d.value} low confidence {d.confidence:.2f}", severity="error"))
         for q in f.open_questions:
-            findings.append(Finding(block=None, message=f"{f.id}: open question: {q}", severity="warning"))
+            findings.append(Finding(block=None, message=f"{f.id}: open question: {q}", severity="error"))
     for q in manifest.questions:
         if q.blocking:
             findings.append(Finding(block=None, message=f"unanswered blocking question {q.id}: {q.text}", severity="error"))

@@ -309,6 +309,24 @@ class Fanuc18iTBPost:
 
 
 def post_process(plan: OperationPlan, machine: dict, setup: dict, program_number: int = 3300) -> tuple[str, dict[str, list[str]]]:
+    if len(plan.operations) > 100:
+        raise ValueError('Plan exceeds 100 operations')
+    max_z = float(setup.get('modeled_bar_length', 8))
+    for op in plan.operations:
+        if len(op.profile) > 2000:
+            raise ValueError(f'{op.id}: profile exceeds 2000 points')
+        if any(p.z < 0 or p.z > max_z or p.x_dia < 0 or p.x_dia > machine.get('max_bar_diameter', 1.26) for p in op.profile):
+            raise ValueError(f'{op.id}: profile is outside the modeled stock envelope')
+        if op.doc_radial is not None and not .001 <= op.doc_radial <= float(setup.get('max_radial_doc', .04)):
+            raise ValueError(f'{op.id}: roughing depth must be within the configured .001 inch to maximum depth range')
+        if op.feed_ipr is not None and not 0 < op.feed_ipr <= .02:
+            raise ValueError(f'{op.id}: feed is outside the supported turning range')
+        if op.max_rpm is not None and not 0 < op.max_rpm <= machine.get('spindle_max_rpm', 7000):
+            raise ValueError(f'{op.id}: spindle clamp exceeds the machine profile')
+        if op.rpm is not None and not 0 < op.rpm <= machine.get('spindle_max_rpm', 7000):
+            raise ValueError(f'{op.id}: spindle RPM exceeds the machine profile')
+        if op.sfm is not None and not 0 < op.sfm <= 2000:
+            raise ValueError(f'{op.id}: surface speed is outside the supported range')
     ctx = PostContext(machine=machine, setup=setup, program_number=program_number,
                       stock_diameter=float(setup.get("stock_diameter", 0.375)),
                       stock_front_z=-abs(float(plan.stock_protrusion_front or 0.03)))

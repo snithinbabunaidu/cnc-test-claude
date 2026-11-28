@@ -1,5 +1,6 @@
 """SVG backplot: stock before/after, tool path (rapid vs feed), collision markers, target profile."""
 from __future__ import annotations
+from html import escape
 
 from shapely.geometry import MultiPolygon, Polygon
 
@@ -52,7 +53,7 @@ def backplot_svg(sim: SimResult, target: list[tuple[float, float]] | None = None
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="100%" '
              f'style="background:#0f1115;font-family:ui-monospace,monospace;font-size:11px">']
     if title:
-        parts.append(f'<text x="40" y="18" fill="#c8ccd4">{title}</text>')
+        parts.append(f'<text x="40" y="18" fill="#c8ccd4">{escape(title)}</text>')
     # initial stock outline (mirrored)
     for pts in _poly_paths(sim.initial_stock):
         parts.append(f'<path d="{path(pts, True)}" fill="none" stroke="#3a3f4b" stroke-dasharray="4 3"/>')

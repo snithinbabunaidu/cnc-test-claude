@@ -159,6 +159,9 @@ class Interpreter:
         ended = False
         while i < len(blocks) and not ended:
             blk = blocks[i]
+            if len(out) > 50000:
+                out.append(Motion('unsupported', blk, note='Expanded motion count exceeds the 50,000-event evaluation limit'))
+                break
             i += 1
             if blk.is_percent or (not blk.words and blk.seq is None):
                 continue
@@ -477,9 +480,9 @@ class Interpreter:
             ev.append(Motion("note", b2, note=(
                 f"G71 profile is Type II (first block has X and Z: {type2_signal}; X monotonic: {mono_x}); "
                 f"Type II support on this control: {self.g71_type2}")))
-            if self.g71_type2 is False:
+            if self.g71_type2 is not True:
                 ev.append(Motion("unsupported", b2,
-                                 note="G71 Type II profile but machine profile says Type II not installed"))
+                                 note="G71 Type II support has not been confirmed in the machine profile"))
         if not mono_z:
             ev.append(Motion("unsupported", b2, note="G71 profile not monotonic in Z; not allowed by G71"))
             return 1, ev, st
@@ -514,6 +517,8 @@ class Interpreter:
         z_end = prof[-1][1]
         z_start = cz
         n_samp = max(200, int(abs(z_end - z_start) / 0.001))
+        if n_samp > 20000 or (cr - r_min) / depth > 1000:
+            return 1, [Motion('unsupported', b2, note='G71 exceeds the evaluation limits (20 in span / 1,000 passes)')], st
         zsamp = [z_start + (z_end - z_start) * k / n_samp for k in range(n_samp + 1)]
         rsamp = [r_at(z) for z in zsamp]
 

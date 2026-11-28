@@ -17,7 +17,7 @@
   const DEFAULT_EXTS = [".pdf", ".png", ".jpg", ".jpeg", ".step", ".stp", ".nc", ".txt", ".json"];
   const DRAWING_EXTS = [".pdf", ".png", ".jpg", ".jpeg", ".step", ".stp"];
   const MODE_NOTES = {
-    generate: "Generate needs requirements: a drawing (needs a model key) or the manual form below.",
+    generate: "Upload a drawing with Local AI enabled, or enter requirements below. Add one reference NC file to compare.",
     audit: "Audit needs an .nc file; requirements (drawing or manual form) are optional and enable the profile checks.",
   };
 
@@ -117,8 +117,8 @@
       state.config = { model: "?", api_key_configured: false, machine_ids: [], default_machine_id: "star_sv32jii_fanuc18itb" };
     }
     const c = state.config;
-    setBadge($("#model-badge"), `model: ${c.model}`, "badge-muted");
-    setBadge($("#key-badge"), c.api_key_configured ? "API key configured" : "API key missing", c.api_key_configured ? "badge-pass" : "badge-fail");
+    setBadge($("#model-badge"), c.api_key_configured ? `local: ${c.model}` : 'Manual requirements', "badge-muted");
+    setBadge($("#key-badge"), c.api_key_configured ? "Local AI selected" : "No model required", "badge-info");
     $("#fake-badge").hidden = !c.fake_pipeline;
     // Without a model key the drawing reader cannot run: say so and open the manual form.
     const hasKey = !!c.api_key_configured;
@@ -126,12 +126,13 @@
     $("#manual-panel").open = !hasKey;
     $("#manual-hint").textContent = hasKey
       ? "Skip the drawing reader: enter requirements manually"
-      : "No model key: type the part requirements here";
+      : "Load the demo or enter part dimensions";
     const sel = $("#machine-select");
     sel.innerHTML = "";
     const ids = c.machine_ids && c.machine_ids.length ? c.machine_ids : [c.default_machine_id || "star_sv32jii_fanuc18itb"];
     ids.forEach((id) => sel.appendChild(el("option", { value: id, text: id })));
     if (ids.includes(c.default_machine_id)) sel.value = c.default_machine_id;
+    if (c.settings) window.studio.config(c);
   }
 
   // ------------------------------------------------------------------ job form
@@ -210,6 +211,7 @@
       fd.append("notes", $("#notes").value);
       fd.append("machine_id", $("#machine-select").value);
       fd.append("mode", state.mode);
+      fd.append('setup_id', $('#setup-select').value);
       const btn = $("#submit-btn");
       btn.disabled = true;
       try {
@@ -400,8 +402,8 @@
     const btn = $("#manual-load-example");
     btn.disabled = true;
     try {
-      const m = await api("/examples/o3201_manifest.json");
-      loadManifestIntoForm(m, "loaded examples/o3201_manifest.json");
+      const m = await api("/examples/simple_step_manifest.json");
+      loadManifestIntoForm(m, "Simple stepped part loaded. Click Start job to simulate.");
     } catch (e) {
       $("#manual-status").textContent = `could not load example: ${e.message}`;
     } finally {
@@ -445,6 +447,7 @@
 
   // ------------------------------------------------------------------ job view
   function resetJobView() {
+    window.studio.reset();
     $("#event-log").innerHTML = "";
     state.stageBlocks = new Map();
     state.currentStage = null;
@@ -621,7 +624,8 @@
   function renderError(job) {
     const card = $("#error-card");
     if (job.status !== "failed") { card.hidden = true; return; }
-    $("#error-text").textContent = job.error || "unknown error";
+      $("#error-text").textContent = job.error || "unknown error";
+      $("#error-bundle").href = `/api/jobs/${encodeURIComponent(job.id)}/bundle`;
     card.hidden = false;
   }
 
@@ -640,8 +644,8 @@
     const nc = r.nc_text || "";
     $("#nc-text").textContent = nc || "(no NC program in the result)";
     $("#nc-info").textContent = nc ? `${nc.split("\n").length} lines` + (v && v.nc_sha256 ? `  |  sha256 ${v.nc_sha256.slice(0, 12)}` : "") : "";
-    $("#copy-nc").disabled = !nc;
-    $("#download-nc").disabled = !nc;
+    $("#copy-nc").disabled = !nc || !r.approval;
+    $("#download-nc").disabled = !nc || !r.approval;
 
     // Verification
     const tbody = $("#checks-table tbody");
@@ -734,6 +738,7 @@
     if (!p || !p.operations.length) otb.appendChild(el("tr", null, [el("td", { colspan: "9", class: "hint", text: "No operation plan." })]));
 
     panel.hidden = false;
+    window.studio.render(job);
   }
 
   function initResultPanel() {
@@ -742,13 +747,13 @@
       $$("#result-panel .tab-panel").forEach((p) => { p.hidden = p.dataset.tab !== b.dataset.tab; });
     }));
     $("#copy-nc").addEventListener("click", async () => {
-      const nc = (state.job && state.job.result && state.job.result.nc_text) || "";
-      try { await navigator.clipboard.writeText(nc); $("#copy-nc").textContent = "Copied"; }
+      try { const nc = await api(`/jobs/${state.jobId}/nc`); await navigator.clipboard.writeText(nc); $("#copy-nc").textContent = "Copied"; }
       catch (_) { $("#copy-nc").textContent = "Copy failed"; }
       setTimeout(() => { $("#copy-nc").textContent = "Copy"; }, 1500);
     });
-    $("#download-nc").addEventListener("click", () => {
-      const nc = (state.job && state.job.result && state.job.result.nc_text) || "";
+    $("#download-nc").addEventListener("click", async () => {
+      let nc;
+      try { nc = await api(`/jobs/${state.jobId}/nc`); } catch (error) { $('#nc-info').textContent = error.message; return; }
       const blob = new Blob([nc], { type: "text/plain" });
       const url = URL.createObjectURL(blob);
       const a = el("a", { href: url, download: `${state.jobId}.nc` });
@@ -768,6 +773,7 @@
     initForm();
     initManualPanel();
     initResultPanel();
+    window.studio.init(refreshStatus, loadConfig);
     await loadConfig();
     await loadJobList();
     state.listTimer = setInterval(loadJobList, 8000);
