@@ -15,6 +15,7 @@ import yaml
 
 from . import __version__
 from .checks import core as C
+from .checks.geometry import check_geometry
 from .checks.limits import check_cutting_limits
 from .checks.state import check_allowed_codes, check_machine_state, check_number_format
 from .nc.interpreter import Interpreter
@@ -136,6 +137,8 @@ def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_
     checks.append(CheckResult(id="model_scope", title="Simulation coverage", status=Status.UNSUPPORTED if gaps else Status.PASS,
                               summary=f"{len(gaps)} unsupported simulation condition(s)" if gaps else "HEAD1 inch turning with configured tool envelopes",
                               findings=gaps, assumptions=["Linear rapid interpolation; 2D tool/holder contact model; no HEAD2 or workholding body collision checks."]))
+    if manifest:
+        checks.append(check_geometry(manifest))
     checks.append(check_machine_confirmed(machine, material))
     target = None
     if manifest:

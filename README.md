@@ -14,7 +14,8 @@ This build does not include a full-machine 3D collision engine or production qua
 
 Every run ends in a verdict: **Go** (for a supervised first part), **No-go** or **Question**. The
 shipped machine profile is unverified, so no program gets a Go until the shop confirms it; see
-[the verification model](docs/VERIFICATION_MODEL.md). A previously built `.exe` does not include
+[the verification model](docs/VERIFICATION_MODEL.md). When the drawing is a PDF with text, the
+requirements' numbers are also compared with it. A previously built `.exe` does not include
 this until it is rebuilt.
 
 A web tool where a machinist drops an engineering drawing, answers a few concrete

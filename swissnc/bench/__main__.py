@@ -9,10 +9,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 from .generate import generate
+from .misreads import format_measurement, measure
 from .score import format_report, score_run
 
 READER_NOTES = ("Datum A is the front face of the part: it is Z0, and +Z runs from datum A into the part. "
@@ -63,6 +65,7 @@ def main(argv: list[str] | None = None) -> None:
     g.add_argument("--out", type=Path, required=True)
     g.add_argument("--count", type=int, default=3000)
     g.add_argument("--seed", type=int, default=1)
+    g.add_argument("--pdf", action="store_true", help="CAD-style vector PDFs with a text layer, instead of images")
     r = commands.add_parser("read", help="read the drawings with a model")
     r.add_argument("--cases", type=Path, required=True)
     r.add_argument("--answers", type=Path, required=True)
@@ -73,11 +76,21 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--answers", type=Path, required=True)
     s.add_argument("--limit", type=int)
     s.add_argument("--json", type=Path, help="also write the full report here")
+    m = commands.add_parser("misreads", help="plant reading mistakes and count what the model-free checks catch")
+    m.add_argument("--count", type=int, default=500)
+    m.add_argument("--seed", type=int, default=1)
+    m.add_argument("--json", type=Path, help="also write the full report here")
     args = parser.parse_args(argv)
 
-    if args.command == "generate":
+    if args.command == "misreads":
+        with tempfile.TemporaryDirectory() as workdir:
+            report = measure(args.count, args.seed, Path(workdir))
+        print(format_measurement(report))
+        if args.json:
+            args.json.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    elif args.command == "generate":
         started = time.monotonic()
-        index = generate(args.out, args.count, args.seed, progress=lambda m: print(m, flush=True))
+        index = generate(args.out, args.count, args.seed, progress=lambda m: print(m, flush=True), vector=args.pdf)
         print(f"{len(index)} cases in {args.out} ({time.monotonic() - started:.0f} s)")
     elif args.command == "read":
         read_cases(args.cases, args.answers, args.reader, args.limit)

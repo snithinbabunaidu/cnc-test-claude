@@ -171,7 +171,7 @@ def _move_shoulder(features):
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="a misread drawing needs independent drawing checks (work package C)")
+                   reason="with no drawing to compare against, a consistent misread passes (see test_drawing_checks.py)")
 @pytest.mark.parametrize("misread", [_shrink_diameter, _move_shoulder], ids=["diameter", "shoulder"])
 def test_misread_drawing_is_not_approved(verified_machine, misread):
     manifest = load_manifest()

@@ -19,6 +19,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from ..partmodel import DrawingDimension, PartModel, Segment
 from ..schemas import Dim, Feature, FeatureKind
+from .pdf import write_pdf
 
 PAGE_W, PAGE_H = 2200, 1600
 AXIS_Y = 545
@@ -261,6 +262,8 @@ def _segment_hits_box(p, q, box, pad=0.0) -> bool:
 
 
 class _Sheet:
+    """Draws on an image and records every operation, so the same sheet can be written as a vector PDF."""
+
     def __init__(self, font_path: str | None, size: int, line: int):
         self.image = Image.new("RGB", (PAGE_W, PAGE_H), "white")
         self.draw = ImageDraw.Draw(self.image)
@@ -268,25 +271,39 @@ class _Sheet:
         self.font_path, self.size, self.line_width = font_path, size, line
         self.boxes: list[tuple] = []
         self.leaders: list[tuple] = []
+        self.operations: list[tuple] = []
 
     def measure(self, text: str, font=None) -> tuple[float, float]:
         box = self.draw.textbbox((0, 0), text, font=font or self.font, anchor="lt")
         return box[2] - box[0], box[3] - box[1]
 
-    def text(self, x, y, text, font=None) -> tuple:
+    def write(self, x, y, text, font=None):
         font = font or self.font
         self.draw.text((x, y), text, font=font, fill=INK, anchor="lt")
+        baseline = y - self.draw.textbbox((0, 0), text, font=font, anchor="ls")[1]
+        self.operations.append(("text", x, baseline, text, font.size))
+
+    def text(self, x, y, text, font=None) -> tuple:
+        font = font or self.font
+        self.write(x, y, text, font)
         box = self.draw.textbbox((x, y), text, font=font, anchor="lt")
         self.boxes.append(box)
         return box
 
     def line(self, points, width=None):
-        self.draw.line(points, fill=INK, width=width or self.line_width)
+        width = width or self.line_width
+        self.draw.line(points, fill=INK, width=width)
+        self.operations.append(("line", list(points), width))
+
+    def rect(self, box, fill=None, outline=None):
+        self.draw.rectangle(box, fill=fill, outline=INK if outline else None, width=outline or 1)
+        self.operations.append(("rect", tuple(box), fill, outline))
 
     def arrow(self, tip, toward):
         angle = math.atan2(toward[1] - tip[1], toward[0] - tip[0])
         wings = [(tip[0] + 17 * math.cos(angle + s), tip[1] + 17 * math.sin(angle + s)) for s in (-0.28, 0.28)]
         self.draw.polygon([tip, *wings], fill=INK)
+        self.operations.append(("polygon", [tip, *wings]))
 
     def free(self, box, pad=7) -> bool:
         inside = box[0] >= 70 and box[1] >= 70 and box[2] <= PAGE_W - 70 and box[3] <= PAGE_H - 70
@@ -310,9 +327,13 @@ class _Sheet:
         raise LayoutError(f"no room for callout {text}")
 
 
-def _draw(rng: random.Random, spec: dict, part: PartModel, dims: list[dict], stations: list[float]):
+def _draw(rng: random.Random, spec: dict, part: PartModel, dims: list[dict], stations: list[float],
+          vector: bool = False):
     fonts = _font_paths()
-    sheet = _Sheet(rng.choice(fonts) if fonts else None, rng.randint(27, 34), rng.choice([3, 4, 5]))
+    font = rng.choice(fonts) if fonts else None
+    if vector:  # the PDF is set in Helvetica, which Arial matches width for width
+        font = next((f for f in fonts if f.lower().endswith("arial.ttf")), font)
+    sheet = _Sheet(font, rng.randint(27, 34), rng.choice([3, 4, 5]))
     sections = spec["sections"]
     diameters = [s["diameter"] for s in sections if s["kind"] == "cylinder"]
     half = lambda d: 36 + 148 * d / max(diameters)  # pixel half height; proportions are deliberately loose
@@ -358,7 +379,7 @@ def _draw(rng: random.Random, spec: dict, part: PartModel, dims: list[dict], sta
     for i, section in enumerate(sections):  # break symbol on some long cylinders
         if section["kind"] == "cylinder" and section["length"] > long_limit and rng.random() < 0.5:
             h, middle = ends[i][0] + 6, X(i, widths[i] * 0.5)
-            sheet.draw.rectangle((middle - 14, AXIS_Y - h, middle + 14, AXIS_Y + h), fill="white")
+            sheet.rect((middle - 14, AXIS_Y - h, middle + 14, AXIS_Y + h), fill="white")
             for edge in (-14, 14):
                 zig = [(middle + edge + (8 if j % 2 else -8), AXIS_Y - h + j * 2 * h / 8) for j in range(9)]
                 sheet.line(zig, 2)
@@ -372,10 +393,10 @@ def _draw(rng: random.Random, spec: dict, part: PartModel, dims: list[dict], sta
     # datum A on the front face
     label_x = X(0) - direction * 120
     box = (label_x - 22, AXIS_Y - 46, label_x + 22, AXIS_Y - 2)
-    sheet.draw.rectangle(box, outline=INK, width=2)
+    sheet.rect(box, outline=2)
     sheet.line([(label_x + direction * 22, AXIS_Y - 24), (X(0), AXIS_Y - 24)], 2)
     w, h = sheet.measure("A")
-    sheet.draw.text((label_x - w / 2, AXIS_Y - 24 - h / 2), "A", font=sheet.font, fill=INK, anchor="lt")
+    sheet.write(label_x - w / 2, AXIS_Y - 24 - h / 2, "A")
     sheet.boxes.append(box)
 
     # callouts above the view
@@ -448,12 +469,12 @@ def _draw(rng: random.Random, spec: dict, part: PartModel, dims: list[dict], sta
              f"UNITS: {units}    SCALE: {rng.choice(['NONE', '4:1', '2:1', '8:1'])}",
              "TOLERANCES UNLESS NOTED:", *general, "DO NOT SCALE DRAWING"]
     top, left_edge, row = TITLE_TOP + 5, 1330, 42
-    sheet.draw.rectangle((left_edge, top, PAGE_W - 60, top + row * len(block) + 12), outline=INK, width=2)
+    sheet.rect((left_edge, top, PAGE_W - 60, top + row * len(block) + 12), outline=2)
     for n, line in enumerate(block):
         sheet.text(left_edge + 18, top + 12 + row * n, line, small)
         sheet.line([(left_edge, top + 6 + row * (n + 1)), (PAGE_W - 60, top + 6 + row * (n + 1))], 1)
-    sheet.draw.rectangle((40, 40, PAGE_W - 40, PAGE_H - 40), outline=INK, width=3)
-    return sheet.image, placed
+    sheet.rect((40, 40, PAGE_W - 40, PAGE_H - 40), outline=3)
+    return sheet, placed
 
 
 def _scan(rng: random.Random, image: Image.Image, boxes: dict):
@@ -480,46 +501,70 @@ def _scan(rng: random.Random, image: Image.Image, boxes: dict):
     return grey, result, rng.randint(55, 85)
 
 
-def make_case(seed: int, scan: bool | None = None) -> tuple[Image.Image, PartModel, dict, int | None]:
-    """One drawing: image, truth, facts about the case, and the JPEG quality if it is a scan."""
+def _compose(seed: int, vector: bool = False):
+    """A sampled part laid out on a sheet without overlapping text."""
     for attempt in range(40):
         rng = random.Random(seed * 1009 + attempt)
         spec = _sample_part(rng)
         part, dims, stations = _truth_and_texts(rng, spec)
         try:
-            image, boxes = _draw(rng, spec, part, dims, stations)
+            sheet, boxes = _draw(rng, spec, part, dims, stations, vector)
         except LayoutError:
             continue
-        is_scan = rng.random() < 0.5 if scan is None else scan
-        quality = None
-        if is_scan:
-            image, boxes, quality = _scan(rng, image, boxes)
-        part.dimensions = [DrawingDimension(
-            id=d["id"], kind=d["kind"], text=d["text"], nominal=d["nominal"], plus=d["plus"], minus=d["minus"],
-            unit=spec["units"], reference=d["reference"],
-            box=tuple(round(v, 5) for v in (boxes[d["id"]][0] / image.width, boxes[d["id"]][1] / image.height,
-                                             boxes[d["id"]][2] / image.width, boxes[d["id"]][3] / image.height)))
-            for d in dims]
         facts = {"seed": seed, "units": spec["units"], "scheme": spec["scheme"], "datum": spec["datum"],
-                 "scan": is_scan, "segments": len(part.segments), "attempt": attempt}
-        return image, part, facts, quality
+                 "segments": len(part.segments), "attempt": attempt}
+        return rng, spec, part, dims, sheet, boxes, facts
     raise LayoutError(f"seed {seed}: no layout found in 40 attempts")
 
 
-def generate(out: Path, count: int, seed: int = 1, scan: bool | None = None, progress=None) -> list[dict]:
+def _attach_dimensions(part: PartModel, dims: list[dict], boxes: dict, width: int, height: int, units: str):
+    part.dimensions = [DrawingDimension(
+        id=d["id"], kind=d["kind"], text=d["text"], nominal=d["nominal"], plus=d["plus"], minus=d["minus"],
+        unit=units, reference=d["reference"],
+        box=tuple(round(v, 5) for v in (boxes[d["id"]][0] / width, boxes[d["id"]][1] / height,
+                                         boxes[d["id"]][2] / width, boxes[d["id"]][3] / height)))
+        for d in dims]
+
+
+def make_case(seed: int, scan: bool | None = None) -> tuple[Image.Image, PartModel, dict, int | None]:
+    """One drawing: image, truth, facts about the case, and the JPEG quality if it is a scan."""
+    rng, spec, part, dims, sheet, boxes, facts = _compose(seed)
+    image = sheet.image
+    is_scan = rng.random() < 0.5 if scan is None else scan
+    quality = None
+    if is_scan:
+        image, boxes, quality = _scan(rng, image, boxes)
+    _attach_dimensions(part, dims, boxes, image.width, image.height, spec["units"])
+    return image, part, {**facts, "scan": is_scan}, quality
+
+
+def make_pdf_case(seed: int) -> tuple[bytes, PartModel, dict]:
+    """One drawing as a CAD-style vector PDF, with a text layer."""
+    _, spec, part, dims, sheet, boxes, facts = _compose(seed, vector=True)
+    _attach_dimensions(part, dims, boxes, PAGE_W, PAGE_H, spec["units"])
+    return write_pdf(sheet.operations, PAGE_W, PAGE_H, INK), part, {**facts, "scan": False, "vector": True}
+
+
+def generate(out: Path, count: int, seed: int = 1, scan: bool | None = None, progress=None,
+             vector: bool = False) -> list[dict]:
     """Write images/, truth/ and index.json under `out`. Case i uses seed + i."""
     out = Path(out)
     (out / "images").mkdir(parents=True, exist_ok=True)
     (out / "truth").mkdir(parents=True, exist_ok=True)
     index = []
     for i in range(count):
-        image, part, facts, quality = make_case(seed + i, scan)
         ident = f"case_{seed + i:06d}"
-        name = f"{ident}.jpg" if quality else f"{ident}.png"
-        if quality:
-            image.save(out / "images" / name, quality=quality)
+        if vector:
+            document, part, facts = make_pdf_case(seed + i)
+            name = f"{ident}.pdf"
+            (out / "images" / name).write_bytes(document)
         else:
-            image.save(out / "images" / name, compress_level=1)
+            image, part, facts, quality = make_case(seed + i, scan)
+            name = f"{ident}.jpg" if quality else f"{ident}.png"
+            if quality:
+                image.save(out / "images" / name, quality=quality)
+            else:
+                image.save(out / "images" / name, compress_level=1)
         (out / "truth" / f"{ident}.json").write_text(part.model_dump_json(indent=1), encoding="utf-8")
         index.append({"id": ident, "image": f"images/{name}", **facts})
         if progress and (i + 1) % 250 == 0:
