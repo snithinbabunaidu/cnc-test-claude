@@ -156,10 +156,12 @@ def _sums(terms: list[float]) -> set[float] | None:
     return reachable
 
 
-def check_drawing_text(manifest: RequirementsManifest, text: str, notes: str = "") -> CheckResult:
-    """`manifest` in the drawing's own units; `notes` are what the user typed alongside the drawing."""
+def check_drawing_text(manifest: RequirementsManifest, text: str, notes: str = "",
+                       drawing: DrawingText | None = None) -> CheckResult:
+    """`manifest` in the drawing's own units; `notes` are what the user typed alongside the drawing.
+    `drawing` gives the stated numbers directly, instead of reading them from `text` (a DXF's dimensions)."""
     title = "Numbers match the drawing's printed text"
-    drawing = parse_drawing_text(text, manifest.unit)
+    drawing = drawing or parse_drawing_text(text, manifest.unit)
     typed = parse_drawing_text(notes, manifest.unit)
     close = lambda a, b: abs(a - b) <= _SAME
     dims = [d for f in manifest.features for d in (f.z_start, f.z_end, f.diameter, f.diameter_end) if d is not None]

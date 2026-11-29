@@ -76,6 +76,8 @@ per axis would be missed. This is listed in the report assumptions.
 | machine_calibration | is the machine profile, and the material's cutting limits, marked verified | PASS/UNKNOWN |
 | drawing_geometry | can the requirements describe one part: no overlapping or missing stretch, nothing in front of Z0, past the overall length or thicker than the bar, no negative tolerance | PASS/FAIL/UNKNOWN |
 | drawing_text | for a PDF drawing with text: is each number in the requirements printed on it, and each printed dimension used (see Drawing checks) | PASS/WARN/UNKNOWN |
+| dxf_read | for DXF files: could they be read, and does everything shown in them agree with itself (see DXF drawings) | PASS/WARN/UNKNOWN |
+| dxf_dimensions | for DXF files: is each number in the requirements stated in them, and each of their dimensions used (see DXF drawings) | PASS/WARN/UNKNOWN |
 | dimensions_confirmed | has a person typed or confirmed every dimension, the material, and that nothing is missing (see Confirming dimensions) | PASS/UNKNOWN |
 
 Release = PASS only if every blocking check is PASS or WARN.
@@ -92,8 +94,8 @@ The shipped machine profile is marked unverified, so no program gets a GO until 
 and the cutting limits. With AI drawing reading on, a failed or missing AI review also blocks.
 
 Not covered by any verdict yet: an independent second reading of the drawing (there is one person's
-confirmation and, for a PDF with text, a comparison with that text), 3D machine collisions and the
-second path, and certification of the simulation against the real machine.
+confirmation and, for a PDF with text or a DXF, a comparison with its numbers), 3D machine collisions
+and the second path, and certification of the simulation against the real machine.
 
 ## Confirming dimensions (swissnc/checks/confirmation.py, confirm.py)
 
@@ -109,8 +111,10 @@ requirements. A second model call that agrees does not count.
   each value, confirms the material and completeness and gives their name, or skips, which ends in a
   question. The program is generated from the corrected values.
 - The name, time and changes are kept with the job. A confirmation belongs to the drawing files it was
-  made on: with a different drawing attached it no longer counts. Confirmations in a model's output are
-  discarded.
+  made on (PDF, picture or DXF): with a different file attached it no longer counts. Confirmations in a
+  model's output are discarded.
+- A DXF is not drawn on this screen. Beside each value it lists the DXF dimensions that state it, and
+  the person opens the file in a CAD program to check.
 - Editing confirmed requirements in the form keeps the confirmations of values left unchanged. Removing
   a feature there asks about completeness again.
 - A job run without the confirm step, and `python -m swissnc.verify`, cannot confirm anything.
@@ -155,6 +159,70 @@ What it does not do:
 
 It has been measured on generated drawings only (`BENCHMARK.md`).
 
+## DXF drawings (swissnc/dxf/, checks/dxf_dimensions.py)
+
+Runs without a model, with no library beyond what the app already uses. A DXF is only read for its
+numbers and text: the file is never sent to a model, and a DXF alone cannot make the requirements.
+
+**What is read**
+
+- Text (ASCII) DXF files. Dimensions of these kinds: linear, aligned, diameter, radius, angle and
+  ordinate, in model space, on layouts and inside inserted blocks.
+- A dimension's value and tolerance are taken from the text drawn for it: equal or unequal plus and
+  minus, stacked tolerances and limits. Counts ("2X"), "TYP", "THRU", reference and basic marks, a
+  second unit in brackets and chamfer notes such as ".020 X 45°" are understood.
+- Other visible text: notes, title block fields, leader notes and tables. When the file has dimension
+  objects, only text that looks like a dimension (Ø, ±, R, "X 45", stock, tolerance notes) is read for
+  numbers; when it has none (exploded), all text is read as for a PDF.
+- A general tolerance note in text (such as `.XXX ±.005`) applies, in the same file, to diameters,
+  lengths and chamfers that state no tolerance of their own.
+- Units, inches or millimetres, only when the file's units setting, its text, unit marks and any unit
+  conversion in a dimension style all agree. A file that says nothing has unknown units: its numbers are
+  compared as written and nothing is filled in.
+
+**What becomes a question** (`dxf_read`)
+
+- The file cannot be read (binary DXF, DWG, cut off, damaged).
+- A dimension's text disagrees with the geometry it measures (a number typed over the drawing is held to
+  the precision of its style), with the text typed for it, with the saved measurement or with the
+  tolerance set in its style.
+- A dimension is not understood (words, fractions, threads, MAX or MIN, unknown symbols, text in
+  several pieces) or has no drawn text, so its value was worked out from the geometry.
+- Units missing or contradictory, or different from the requirements' (then no numbers are compared).
+- Content that is there but not read: geometric tolerance frames, arc length and jogged radius
+  dimensions, pictures, underlays, embedded objects, objects made by another program, references to
+  other files.
+
+**What is compared** (`dxf_dimensions`): everything the PDF text check compares, and every diameter,
+length and chamfer in the DXF must be used. Radius and angle dimensions are compared too (an angle also
+counts as used when a taper or chamfer in the requirements makes it, within half a degree). The stock
+size and material are only compared when the DXF states them.
+
+As with the PDF check, a mismatch on a value is a question if a program read that value and a warning if
+a person typed or confirmed it. The other items above are questions while any value is still
+program-read and warnings once a person has typed or confirmed them all; the confirm screen shows them.
+A file that cannot be read is always a question.
+
+**What is filled in**, before the confirm step, only where the file's units match the requirements':
+
+- a missing tolerance (+0/-0) of a diameter, radius or angle, when a dimension object states it, every
+  other statement of that number agrees, and no unread or doubtful item shows the number;
+- a missing stock diameter or tolerance, from a line that states the bar (`STOCK: Ø.375 BAR`).
+
+A value filled in is marked as taken from CAD and stays open until a person confirms it. Values a person
+typed or confirmed are never changed. Positions, lengths and the material are never filled in.
+
+**What it does not do**
+
+- It does not interpret the part's geometry, so it cannot tell which feature a number belongs to: two
+  swapped diameters pass, and nothing is read about Z0 or which end is the front.
+- It does not compare length tolerances, surface finish, threads, fits or geometric tolerances.
+- Dimensions on layers that are off, frozen or not printed are not read (noted, not asked about).
+- Positions are checked as sums of the dimensioned lengths, ordinate values included, so a wrong number
+  that happens to be such a sum passes.
+- It has only been tried on files generated for its tests. No DXF from a shop or from a CAD program has
+  been tried, so expect questions on real files that these tests do not show.
+
 ## Fault tests (tests/)
 
 `test_fault_injection.py` plants known faults one at a time in a passing program, judged against a
@@ -162,8 +230,9 @@ profile marked verified; each must not be approved. They cover wrong shape, moti
 cutting conditions, spindle, coolant and offsets, machine codes and a missing decimal point. A misread
 value a program read must end in a question; the same value confirmed by a person is listed as an
 expected failure, since nothing else has read the drawing. `test_drawing_checks.py` covers the drawing
-checks, `test_confirm.py` the confirm step and `test_machine_rules.py` the machine rules. Add every
-newly found miss to the fault list.
+checks, `test_dxf.py` the DXF reading, checks and filling on generated files with planted mistakes,
+`test_confirm.py` the confirm step and `test_machine_rules.py` the machine rules. Add every newly found
+miss to the fault list.
 
 Planned: diameter read as radius, Z reversed, changed holder, per-axis rapid model.
 

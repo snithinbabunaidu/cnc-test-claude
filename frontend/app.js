@@ -19,7 +19,7 @@
 
   const FEATURE_KINDS = ["face", "od_cylinder", "shoulder", "chamfer", "groove", "neck", "flange", "taper", "radius", "thread", "knurl", "cross_hole", "axial_hole", "flat", "slot", "cutoff", "other"];
   const FEATURE_NUM_FIELDS = ["z_start", "z_end", "diameter", "diameter_end"];
-  const DEFAULT_EXTS = [".pdf", ".png", ".jpg", ".jpeg", ".step", ".stp", ".nc", ".txt", ".json"];
+  const DEFAULT_EXTS = [".pdf", ".png", ".jpg", ".jpeg", ".dxf", ".step", ".stp", ".nc", ".txt", ".json"];
   const DRAWING_EXTS = [".pdf", ".png", ".jpg", ".jpeg", ".step", ".stp"];
   const MODE_NOTES = {
     generate: "Upload a drawing with Local AI enabled, or enter requirements below. Add one reference NC file to compare.",

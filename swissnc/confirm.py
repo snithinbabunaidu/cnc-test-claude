@@ -7,6 +7,9 @@ from .checks.confirmation import FEATURE_DIMENSIONS, PERSON_SOURCES, dimensions,
 from .schemas import RequirementsManifest, Review, Source
 
 _SAME = 1e-6
+# which of a DXF's numbers can state which value; anything not named here is a position or a length
+_DXF_KINDS = {"stock_diameter": ("stock", "diameter"), "diameter": ("diameter",), "diameter_end": ("diameter",),
+              "radius": ("radius",), "angle_deg": ("angle",)}
 
 
 def as_machine_read(manifest: RequirementsManifest) -> RequirementsManifest:
@@ -19,9 +22,11 @@ def as_machine_read(manifest: RequirementsManifest) -> RequirementsManifest:
     return result
 
 
-def confirm_request(manifest: RequirementsManifest, pages: list[dict], warnings: list[str]) -> dict:
+def confirm_request(manifest: RequirementsManifest, pages: list[dict], warnings: list[str],
+                    dxf: list[dict] | None = None) -> dict:
     """What the confirm screen shows: every value and whether it is open, and the drawing pages with the
-    place of each printed number, so the screen can mark where a value (also a corrected one) is written."""
+    place of each printed number, so the screen can mark where a value (also a corrected one) is written.
+    `dxf` lists what DXF drawings state ({kind, values, text}); each value gets the entries of its kind."""
     open_values, others = open_items(manifest)
     open_keys = {key for key, _, _ in open_values}
     items = []
@@ -35,6 +40,9 @@ def confirm_request(manifest: RequirementsManifest, pages: list[dict], warnings:
             "name": parts[-1].replace("_", " "), "value": dim.value, "plus": dim.plus, "minus": dim.minus,
             "unit": dim.unit, "source": dim.source.value, "confidence": dim.confidence, "note": dim.note,
             "open": key in open_keys})
+        if dxf is not None:
+            kinds = _DXF_KINDS.get(parts[-1], ("length",))
+            items[-1]["dxf"] = [{"text": d["text"], "values": d["values"]} for d in dxf if d["kind"] in kinds]
     listed = {item["key"].rsplit(".", 1)[0] for item in items}
     return {
         "unit": manifest.unit,
