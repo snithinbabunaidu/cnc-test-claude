@@ -100,6 +100,7 @@ confirmation and a first-article measurement. See `docs/VERIFICATION_MODEL.md`.
 - `docs/HOW_TO_USE.md` - for the machinist: install, generate, audit, read the report.
 - `docs/ARCHITECTURE.md` - how the pieces fit and why.
 - `docs/VERIFICATION_MODEL.md` - exactly what the simulator models, its assumptions, and the mutation tests.
+- `docs/BENCHMARK.md` - the drawing-reader benchmark: how to run it and the results so far.
 - `docs/O3201_REVIEW.md` - the verifier's verdict on the supplied program, block by block.
 - `docs/QUESTIONS_FOR_THE_SHOP.md` - what we need from the friend and the CTO to make this real.
 - `docs/MACHINE_PROFILE_SOURCES.md` - where every machine fact came from and its confidence.
