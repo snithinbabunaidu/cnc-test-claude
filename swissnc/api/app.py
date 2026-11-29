@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse, FileResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse, FileResponse, Response, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -27,6 +27,7 @@ from .local_setup import start_pull, progress
 from ..paths import ROOT, DATA
 from ..settings import Settings, read_settings, save_settings
 from ..llm.local import model_status
+from ..setup_sheet import setup_sheet_html
 from ..verify import load_machine
 
 FRONTEND_DIR = ROOT / "frontend"
@@ -340,6 +341,21 @@ def create_app(store: Optional[JobStore] = None) -> FastAPI:
         if report is None:
             raise HTTPException(404, "no verification report for this job")
         return JSONResponse(report)
+
+    @api.get('/jobs/{job_id}/setup-sheet')
+    def get_setup_sheet(job_id: str, download: bool = False):
+        """Open to read before approval: it holds no program, and says on top whether the job may be run."""
+        job = _job(job_id)
+        if not job.finished:
+            raise HTTPException(409, 'Wait for the job to finish')
+        if not (job.result or {}).get('nc_text'):
+            raise HTTPException(404, 'This job has no NC program, so there is no setup sheet')
+        page = setup_sheet_html(job.result, mode=job.mode, setup_id=job.setup_id, job_id=job.id, files=job.files,
+                                approval_current=approval_valid(job.result))
+        disposition = 'attachment' if download else 'inline'
+        return HTMLResponse(page, headers={
+            'Content-Disposition': f'{disposition}; filename="SwissNC-{job.id}-setup-sheet.html"',
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'"})
 
     @api.get('/jobs/{job_id}/inputs/{name}')
     def get_input(job_id: str, name: str):

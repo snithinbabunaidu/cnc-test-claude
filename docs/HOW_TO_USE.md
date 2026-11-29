@@ -42,7 +42,8 @@ with a key, the drawing and the requirements are sent to the model provider.
      red circles are contacts between a rapid (or the holder) and the bar;
    - the NC tab: copy or download. The program is the HEAD1 machining section only. It must be
      placed inside your shop's proven wrapper (G120, collet, waits, cut-off, pick-off), see
-     `templates/star_head1_wrapper.nc`.
+     `templates/star_head1_wrapper.nc`;
+   - the setup sheet: what to set at the machine for this program, see [Setup sheet](#setup-sheet).
 5. Before running on the machine: confirm every `verified: false` line in
    `machines/star_sv32jii_fanuc18itb.yaml` (coolant M code, T code format, allowed M codes,
    decimal-point setting, spindle limit, tool spindle direction and wear offset, depth-of-cut limits,
@@ -107,6 +108,50 @@ Command line alternative:
 ```bash
 python -m swissnc.verify path\to\program.nc path\to\manifest.json
 ```
+
+## Setup sheet
+
+Every job that generated or audited a program has a printable sheet of what to set at the machine.
+
+**Open or save it.** Open the job, go to **Review & export**, and choose **Open setup sheet** or **Save
+setup sheet**. Print the opened page with Ctrl+P. A job that failed after it had a program offers the
+sheet beside the error. A copy made when the job ended is also kept with the job and in the diagnostic
+bundle (`artifacts/setup_sheet.html`). That copy never shows a later approval; the sheet from the app
+does.
+
+**What is on it:**
+
+- on top, whether the program may be run (go and approved, question, no-go or not checked), with the
+  open questions and the reasons;
+- program number and SHA-256 checksum; part name, drawing number and revision;
+- material, bar diameter, and how far the bar sticks out before facing;
+- guide bushing and collet;
+- every tool the program calls: station, wear offset, the setup record's tool, and where the program
+  differs from that record. A T word the check did not read (a second one on a line, one on a cycle
+  line or after the program end) is listed as a warning: the verdict does not cover it;
+- work zero, and the position the check assumed the axes start from;
+- what the check does not cover, and boxes to sign.
+
+**How to read it:**
+
+- Values come only from the job and the machine profile saved with it. **Not recorded** and **unknown**
+  mean neither of them says it: find out at the machine, do not assume. **Unverified** means the value
+  is from the machine profile and nobody has confirmed it on the machine.
+- Offset values (touch-off and wear) are not on the sheet. Measure them.
+- Check that the file you load is the one on the sheet. The `.nc` the app exports has the sheet's
+  checksum; an audit also lists the checksum of the file as you uploaded it. In PowerShell (capital or
+  small letters mean the same):
+
+  ```powershell
+  Get-FileHash .\program.nc -Algorithm SHA256
+  ```
+
+  The program copies inside the diagnostic bundle are drafts saved with Windows line endings, so their
+  checksum differs: do not load those. A match says nothing about what is in the control's memory.
+- To fill in what is "not recorded", add it to the setup in the machine profile: `collet_size:` and
+  `guide_bushing_size:` for the setup, `insert_part_number:` and `holder_part_number:` for a tool. Any
+  other field with `collet` or `bushing` in its name, and any other field of a tool, is printed too. Then
+  run a new job: a sheet always uses the profile saved with its job.
 
 ## With a model key (optional)
 
