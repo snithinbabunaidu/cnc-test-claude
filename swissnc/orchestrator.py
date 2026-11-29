@@ -4,14 +4,17 @@ import copy
 import hashlib
 import json
 import traceback
+from dataclasses import asdict
 from pathlib import Path
 
 from .agents.agents import critique_program, extract_requirements, plan_operations, review_extraction
 from .checks.confirmation import open_items
 from .checks.drawing_text import check_drawing_text, pdf_text
+from .checks.dxf_dimensions import check_dxf, fill_from_dxf, shown_values
 from .checks.geometry import check_geometry
 from .confirm import apply_review, as_machine_read, confirm_request
 from .drawing_pages import prepare
+from .dxf import read_dxf
 from .llm.local import LocalLLM
 from .pipeline import JobInputs
 from .planner_default import default_plan
@@ -25,8 +28,9 @@ DRAWING_EXT = {'.pdf', '.png', '.jpg', '.jpeg'}
 NC_EXT = {'.nc', '.txt'}
 
 
-def drawing_checks(manifest, drawings, notes, log):
-    """Compare the requirements, still in the drawing's units, with the text printed in any PDF drawing."""
+def drawing_checks(manifest, drawings, notes, log, dxf=()):
+    """Compare the requirements, still in the drawing's units, with the text printed in any PDF drawing
+    and with the dimensions of any DXF drawing (`dxf`: the files as read)."""
     texts = []
     for path in (p for p in drawings if p.suffix.lower() == '.pdf'):
         try:
@@ -37,17 +41,23 @@ def drawing_checks(manifest, drawings, notes, log):
         if not texts[-1]:
             log(f'{path.name} has no text to compare the numbers with (a scan, or text drawn as lines).')
     text = '\n'.join(t for t in texts if t)
-    return [check_drawing_text(manifest, text, notes)] if text else []
+    checks = [check_drawing_text(manifest, text, notes)] if text else []
+    return checks + (check_dxf(manifest, dxf, notes) if dxf else [])
 
 
-def confirm_step(manifest, drawings, hashes, notes, artifacts, confirm, log):
+def confirm_step(manifest, drawings, hashes, notes, artifacts, confirm, log, dxf=()):
     """Ask a person to check the open values. Returns the requirements and the record (None if skipped)."""
-    warnings = [f.message for c in drawing_checks(manifest, drawings, notes, lambda _: None) for f in c.findings]
+    warnings = [f.message for c in drawing_checks(manifest, drawings, notes, lambda _: None, dxf) for f in c.findings]
+    if dxf:
+        warnings.insert(0, f"DXF files are not drawn here: open {', '.join(d.name for d in dxf)} in your CAD "
+                           "program to check the values against it.")
     try:
         warnings += [f.message for f in check_geometry(inches(manifest)).findings]
     except ValueError as e:
         warnings.append(str(e))
-    response = confirm(confirm_request(manifest, prepare(drawings, artifacts, log), warnings))
+    request = confirm_request(manifest, prepare(drawings, artifacts, log), warnings,
+                              shown_values(dxf, manifest.unit) if dxf else None)
+    response = confirm(request)
     if not response or response.get('skip'):
         return manifest, None
     return apply_review(manifest, response, hashes)
@@ -93,11 +103,17 @@ def run_job(inputs: JobInputs, emit, ask, confirm=None) -> JobResult:
             raise ValueError('Unknown machine setup')
         setup = machine['setups'][inputs.setup_id]
         drawings = [p for p in inputs.files if p.suffix.lower() in DRAWING_EXT]
+        dxf_files = [p for p in inputs.files if p.suffix.lower() == '.dxf']  # read as numbers, never as pictures
         ncs = [p for p in inputs.files if p.suffix.lower() in NC_EXT]
         manifests = [p for p in inputs.files if p.suffix.lower() == '.json']
         if len(ncs) > 1 or len(manifests) > 1:
             raise ValueError('Use one NC file and one requirements manifest per job. HEAD2 is not supported in this build.')
         event(JobStage.ingest, f'{len(drawings)} drawing(s); {inputs.mode}; ' + ('local AI enabled' if use_ai else 'manual requirements mode'))
+        dxf = [read_dxf(p) for p in dxf_files]
+        for d in dxf:
+            log(d.summary())
+        if dxf:
+            save('dxf_reading.json', json.dumps([asdict(d) for d in dxf], indent=2))
         manifest = None
         if manifests:
             manifest = RequirementsManifest.model_validate_json(manifests[0].read_text(encoding='utf-8'))
@@ -117,17 +133,26 @@ def run_job(inputs: JobInputs, emit, ask, confirm=None) -> JobResult:
                     break
                 manifest = as_machine_read(extract_requirements(
                     llm, drawings, inputs.notes, machine, setup, prior=manifest, answers=answers))
+        elif dxf:
+            for d in dxf:
+                log(f"{d.name} states: " + ('; '.join(v.text for v in d.dimensions[:40]) or 'no dimensions'))
+            raise ValueError('A DXF alone is not enough: SwissNC reads its dimensions but cannot tell which feature '
+                             'each belongs to. Type the requirements in the form (they will be compared with the '
+                             'DXF), or add a PDF or picture of the drawing for Local AI.')
         evidence = []  # checks on the requirements themselves, added to every verification report
         if manifest:
             save('manifest_original.json', manifest)
-            hashes = sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in drawings)
+            hashes = sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in drawings + dxf_files)
             if manifest.review and hashes and sorted(manifest.review.drawings) != hashes:
                 log('These requirements were confirmed against a different drawing, so the confirmations are not used.')
                 manifest = as_machine_read(manifest)
+            manifest, filled = fill_from_dxf(manifest, dxf)
+            for line in filled:
+                log(f'Added from the DXF, to be confirmed: {line}')
             if confirm and any(open_items(manifest)):
                 event(JobStage.confirm, 'Check the values against the drawing')
                 manifest, record = confirm_step(manifest, drawings, hashes, inputs.notes,
-                                                Path(inputs.job_dir) / 'artifacts', confirm, log)
+                                                Path(inputs.job_dir) / 'artifacts', confirm, log, dxf)
                 if record is None:
                     log('Nothing was confirmed; the verdict will ask for it.')
                 else:
@@ -136,7 +161,7 @@ def run_job(inputs: JobInputs, emit, ask, confirm=None) -> JobResult:
                     save('manifest_confirmed.json', manifest)
                     log(f"{record['reviewer'] or 'Nobody'} confirmed {len(record['confirmed'])} value(s); "
                         f"{len(record['open'])} item(s) still open")
-            evidence += drawing_checks(manifest, drawings, inputs.notes, log)
+            evidence += drawing_checks(manifest, drawings, inputs.notes, log, dxf)
             manifest = inches(manifest)
             if not manifest.features or len(manifest.features) > 100:
                 raise ValueError('Requirements must contain between 1 and 100 features.')

@@ -62,6 +62,39 @@ shows each open value beside the drawing:
 
 Values you type into the Requirements panel yourself need no confirmation.
 
+## Add a DXF drawing (optional)
+
+Drop the `.dxf` in with the other files. SwissNC reads its dimensions, but not which part of your pin
+each one belongs to, so a DXF alone is not enough: type the requirements in the panel, or (with local AI)
+add a PDF or picture of the drawing. Attach the PDF print too if you have it, because SwissNC does not
+draw DXF files.
+
+What it does with the DXF:
+
+1. **Compares** your requirements with the DXF's dimensions. A number that is not in the DXF, or a DXF
+   dimension nothing uses, is a **Question** if a program read your values and a warning if you typed
+   them.
+2. **Fills in** only what cannot be mixed up: a missing tolerance on a diameter, radius or angle, and the
+   bar size from a note such as `STOCK: Ø.375 BAR`. It never changes a value you typed, and never fills
+   in lengths, Z positions or material. What it adds shows as "taken from CAD" and you must confirm it.
+3. **Tells you** what it could not read or does not trust, for example a number typed over geometry of a
+   different size. Open the DXF in your CAD program and look at those first.
+
+For a clean reading, save it as a text (ASCII) DXF, 2007 or later if you can, with the drawing units set
+to inches or millimetres, and with dimensions left as dimensions (not exploded).
+
+What it reads: linear, aligned, diameter, radius, angle and ordinate dimensions with their tolerances
+(also stacked and limit styles); notes, title block fields and leader notes that state a size; a general
+tolerance note such as `.XXX ±.005`.
+
+What it does **not** read: the shape of the part; geometric tolerances, surface finish, threads and fit
+classes; arc length and jogged radius dimensions; pictures, embedded objects and other referenced files;
+anything on a layer that is switched off or not printed. Binary DXF and DWG files cannot be read at all.
+The full rules are in `VERIFICATION_MODEL.md`.
+
+So far this has only been tried on test files made for it, not on a DXF from your shop. Treat your first
+real files as a trial, and report anything it gets wrong or cannot read.
+
 ## Audit an existing program (no key)
 
 1. Drop the .nc file, choose Audit. Optionally fill the Requirements panel so the finished

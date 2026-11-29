@@ -35,8 +35,9 @@ NOT_COVERED = (
 )
 # what a verdict can say about the drawing's dimensions; see dimension_note
 UNCONFIRMED = "Drawing dimensions are not independently confirmed."
-TEXT_ONLY = ("Drawing numbers were compared with the PDF's text only; a number taken from the wrong place "
-             "can still pass.")
+_COMPARED_WITH = (("drawing_text", "the PDF's text"), ("dxf_dimensions", "the DXF's dimensions"))
+_NUMBERS_ONLY = "Drawing numbers were compared with {} only; a number taken from the wrong place can still pass."
+TEXT_ONLY = _NUMBERS_ONLY.format("the PDF's text")
 
 
 def load_machine(machine_id: str) -> dict:
@@ -195,11 +196,11 @@ def finalize(rep: VerificationReport) -> None:
 def dimension_note(checks: list[CheckResult]) -> str:
     """What the verdict still takes on trust about the drawing's dimensions."""
     confirmed = any(c.id == "dimensions_confirmed" and c.status == Status.PASS for c in checks)
-    text = any(c.id == "drawing_text" for c in checks)
+    compared = " and ".join(name for check_id, name in _COMPARED_WITH if any(c.id == check_id for c in checks))
     if confirmed:
-        return ("Dimensions rest on one person" + (" and the PDF's text" if text else "")
+        return ("Dimensions rest on one person" + (f" and {compared}" if compared else "")
                 + "; nothing else has read the drawing independently.")
-    return TEXT_ONLY if text else UNCONFIRMED
+    return _NUMBERS_ONLY.format(compared) if compared else UNCONFIRMED
 
 
 def decide_verdict(checks: list[CheckResult]) -> tuple[str, list[str]]:

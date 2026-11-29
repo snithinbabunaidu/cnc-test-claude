@@ -36,7 +36,7 @@ EXAMPLES_DIR = ROOT / "examples"
 
 # .json is accepted so the UI can attach a RequirementsManifest (manifest.json) typed
 # in the manual requirements form, or an existing manifest dropped by the user.
-ALLOWED_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".nc", ".txt", ".json"}
+ALLOWED_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".dxf", ".nc", ".txt", ".json"}
 EXAMPLE_EXT = {".json", ".nc"}
 MAX_FILE_BYTES = 50 * 1024 * 1024
 UPLOAD_CHUNK = 1024 * 1024
@@ -347,7 +347,8 @@ def create_app(store: Optional[JobStore] = None) -> FastAPI:
         path = next((p for p in job.files if p.name == name), None)
         if path is None or not path.is_file():
             raise HTTPException(404, 'Input not found')
-        media = {'.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'}
+        media = {'.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+                 '.dxf': 'image/vnd.dxf'}  # downloads, so it opens in the CAD program
         return FileResponse(path, media_type=media.get(path.suffix.lower(), 'text/plain'))
 
     @api.post('/jobs/{job_id}/approve')

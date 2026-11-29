@@ -66,6 +66,14 @@
     return plain.length ? plain : hits;
   }
 
+  // The texts of the DXF dimensions that state the row's value or one of its limits, as typed now.
+  function dxfFor(row) {
+    const [value, plus, minus] = row.fields.map(f => number(f.input));
+    const wanted = [value, value + plus, value - minus].filter(v => Math.abs(v) > 1e-6);
+    const found = row.item.dxf.filter(d => d.values.some(v => wanted.some(w => Math.abs(v - w) <= 1e-6)));
+    return [...new Set(found.map(d => d.text))];
+  }
+
   function addRow(parent, label, fields, accepted, meta, item) {
     const row = {label, fields, accepted, item, done: false};
     row.button = node('button', {type: 'button'});
@@ -114,6 +122,10 @@
       if (item.confidence < 1) parts.push(`reader confidence ${Math.round(item.confidence * 100)}%`);
       if (hasText()) {
         parts.push(marksFor(row).length ? 'marked on the drawing' : 'not printed as it stands: check it yourself');
+      }
+      if (item.dxf) {
+        const stated = dxfFor(row);
+        parts.push(stated.length ? `in the DXF: ${stated.join(', ')}` : 'not in the DXF as it stands: check it yourself');
       }
       if (item.note) parts.push(item.note);
       return parts.join(' · ');
