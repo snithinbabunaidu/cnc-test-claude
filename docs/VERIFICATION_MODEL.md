@@ -74,6 +74,8 @@ per axis would be missed. This is listed in the report assumptions.
 | requirements | assumed or low-confidence dimensions, open questions, unknown material condition | PASS/WARN/FAIL |
 | cutting_params | where the G96 clamp engages (information only) | PASS/WARN/UNKNOWN (non-blocking) |
 | machine_calibration | is the machine profile, and the material's cutting limits, marked verified | PASS/UNKNOWN |
+| drawing_geometry | can the requirements describe one part: no overlapping or missing stretch, nothing in front of Z0, past the overall length or thicker than the bar, no negative tolerance | PASS/FAIL/UNKNOWN |
+| drawing_text | for a PDF drawing with text: is each number in the requirements printed on it, and each printed dimension used (see Drawing checks) | PASS/WARN/UNKNOWN |
 
 Release = PASS only if every blocking check is PASS or WARN.
 
@@ -88,16 +90,49 @@ Release = PASS only if every blocking check is PASS or WARN.
 The shipped machine profile is marked unverified, so no program gets a GO until the shop confirms it
 and the cutting limits. With AI drawing reading on, a failed or missing AI review also blocks.
 
-Not covered by any verdict yet: independent confirmation of drawing dimensions, 3D machine collisions
-and the second path, and certification of the simulation against the real machine.
+Not covered by any verdict yet: independent confirmation of drawing dimensions (a PDF with text gets a
+comparison with that text only), 3D machine collisions and the second path, and certification of the
+simulation against the real machine.
+
+## Drawing checks (swissnc/checks/geometry.py, drawing_text.py)
+
+Both run without a model.
+
+`drawing_geometry` runs whenever there are requirements. A contradiction fails; a missing stretch or
+diameter is a question. It looks only at the outer turned profile (cylinders, necks, flanges, tapers,
+chamfers).
+
+`drawing_text` runs in a job when a PDF drawing has text. In the drawing's units it compares:
+
+- each cylinder diameter and its limits, and the end diameters of tapers and chamfers;
+- each position along Z with sums of the printed lengths (one end of a chamfer may follow from its size);
+- the stock diameter and limits (when read from the drawing), the material and the units;
+- the other way round: every printed diameter, length and chamfer must be used.
+
+A mismatch on a value read from the drawing is a question. A value a person typed is only warned about.
+The reference program in a job is judged with the same drawing checks.
+
+What it does not do:
+
+- It cannot tell which feature a number belongs to, so two swapped diameters pass.
+- It does not compare length tolerances, radius or angle callouts, fit classes, surface finish or
+  geometric tolerances.
+- A position found by subtraction (dimensioned from the back of the part) raises a question, and
+  callouts it does not understand, such as threads, can raise unnecessary ones.
+- It does not run on images, on scanned pages (a page mostly covered by a picture is ignored even if
+  it has recognized text) or on text drawn as lines. The report then says that the drawing dimensions
+  are not independently confirmed.
+
+It has been measured on generated drawings only (`BENCHMARK.md`).
 
 ## Fault tests (tests/)
 
 `test_fault_injection.py` plants known faults one at a time in a passing program, judged against a
 profile marked verified; each must not be approved. They cover wrong shape, motion into the bar,
-cutting conditions, spindle, coolant and offsets, machine codes and a missing decimal point. A misread
-drawing is listed there as an expected failure until the drawing checks exist. `test_machine_rules.py`
-covers the rules themselves. Add every newly found miss to the fault list.
+cutting conditions, spindle, coolant and offsets, machine codes and a missing decimal point. Two
+misread-requirements cases are listed there as expected failures: with no drawing to compare against,
+a consistent misread passes. `test_drawing_checks.py` covers the drawing checks and
+`test_machine_rules.py` the machine rules. Add every newly found miss to the fault list.
 
 Planned: diameter read as radius, Z reversed, changed holder, per-axis rapid model.
 
@@ -105,4 +140,5 @@ Planned: diameter read as radius, Z reversed, changed holder, per-axis rapid mod
 
 "Within this model, with these setup assumptions, this exact program text (sha256 in the report) produces the
 manifest's turned profile without any modeled contact, in an allowed machine state and inside the recorded
-cutting limits." It is not a substitute for touching off the tools and measuring the first part.
+cutting limits." It does not say that the manifest matches the drawing beyond the drawing checks above, and it
+is not a substitute for touching off the tools and measuring the first part.

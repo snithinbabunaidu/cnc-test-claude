@@ -14,6 +14,14 @@ python -m swissnc.bench score --cases data/bench/v1 --answers data/bench/v1-answ
 `--reader claude:MODEL` reads with a Claude model instead. It needs the `cloud` extra and
 `ANTHROPIC_API_KEY`, sends the drawings to Anthropic and costs money per drawing.
 
+`generate --pdf` writes the same parts as CAD-style vector PDFs with a text layer, without scan
+effects. `misreads` needs no model: it plants reading mistakes and counts what the drawing checks catch
+(see below).
+
+```bash
+python -m swissnc.bench misreads --count 1000 --seed 50000 --json misreads.json
+```
+
 The set is not stored in the repository: case `i` is rebuilt from seed `i`, identically on a machine
 with the same fonts.
 
@@ -76,3 +84,31 @@ per answer; its log was not available to check further.
 benchmark can separate readers it needs harder cases (vertical dimension text, smaller and denser
 text, poorer scans, holes, threads, geometric tolerances, more than one view) and a run of hundreds
 of drawings.
+
+### Planted reading mistakes
+
+27 November 2026. Correct requirements for 1,000 PDF drawings (seeds from 50000, not used while
+building the checks), then one mistake planted at a time. Caught means `drawing_text` or
+`drawing_geometry` gave a failure or a question.
+
+| Planted mistake | Caught |
+| --- | --- |
+| a digit of a diameter misread | 1,000 of 1,000 |
+| a digit of a position misread | 998 of 1,000 |
+| a diameter tolerance misread | 1,000 of 1,000 |
+| a stretch merged into its neighbour | 937 of 937 |
+| a stretch left out | 1,000 of 1,000 |
+| the wrong material | 1,000 of 1,000 |
+| a chained length read from the datum | 477 of 565 (84%) |
+| two diameters swapped | 0 of 1,000 |
+
+Correct requirements raised an objection on 0 of 1,000 drawings.
+
+Read these numbers narrowly:
+
+- The drawings come from the generator the checks were developed against, with clean text. Real CAD
+  drawings carry more notes, tables and callouts, so expect false alarms there; none has been tried.
+- A real reader's mistakes may be of other kinds, or several at once.
+- Swapped numbers pass because only the text is compared, not where it sits. Catching them needs the
+  dimension's position on the page, or a second reader.
+- Length tolerances are not compared, so no mistake in them was planted.

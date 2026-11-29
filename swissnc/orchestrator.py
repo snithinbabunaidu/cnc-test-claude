@@ -6,6 +6,7 @@ import traceback
 from pathlib import Path
 
 from .agents.agents import critique_program, extract_requirements, plan_operations, review_extraction
+from .checks.drawing_text import check_drawing_text, pdf_text
 from .llm.local import LocalLLM
 from .pipeline import JobInputs
 from .planner_default import default_plan
@@ -13,10 +14,34 @@ from .post.fanuc18itb import post_process
 from .requirements import inches
 from .schemas import CheckResult, Finding, JobResult, JobStage, PipelineEvent, RequirementsManifest, Status
 from .settings import read_settings
-from .verify import finalize, load_machine, report_markdown, verify_program
+from .verify import NOT_COVERED, finalize, load_machine, report_markdown, verify_program
 
 DRAWING_EXT = {'.pdf', '.png', '.jpg', '.jpeg'}
 NC_EXT = {'.nc', '.txt'}
+TEXT_ONLY = ("Drawing numbers were compared with the PDF's text only; a number taken from the wrong place "
+             "can still pass.")
+
+
+def drawing_checks(manifest, drawings, notes, log):
+    """Compare the requirements, still in the drawing's units, with the text printed in any PDF drawing."""
+    texts = []
+    for path in (p for p in drawings if p.suffix.lower() == '.pdf'):
+        try:
+            texts.append(pdf_text(path))
+        except Exception as e:
+            log(f'Could not read the text of {path.name}: {e}')
+            continue
+        if not texts[-1]:
+            log(f'{path.name} has no text to compare the numbers with (a scan, or text drawn as lines).')
+    text = '\n'.join(t for t in texts if t)
+    return [check_drawing_text(manifest, text, notes)] if text else []
+
+
+def add_evidence(report, evidence):
+    """Add the checks on the requirements themselves: they apply to every program judged against them."""
+    report.checks.extend(evidence)
+    if any(c.id == 'drawing_text' for c in evidence):
+        report.not_covered = [TEXT_ONLY if item == NOT_COVERED[0] else item for item in report.not_covered]
 
 
 def review_check(cid, title, review, error=None):
@@ -81,8 +106,10 @@ def run_job(inputs: JobInputs, emit, ask) -> JobResult:
                 if not answers:
                     break
                 manifest = extract_requirements(llm, drawings, inputs.notes, machine, setup, prior=manifest, answers=answers)
+        evidence = []  # checks on the requirements themselves, added to every verification report
         if manifest:
             save('manifest_original.json', manifest)
+            evidence += drawing_checks(manifest, drawings, inputs.notes, log)
             manifest = inches(manifest)
             if not manifest.features or len(manifest.features) > 100:
                 raise ValueError('Requirements must contain between 1 and 100 features.')
@@ -98,17 +125,16 @@ def run_job(inputs: JobInputs, emit, ask) -> JobResult:
             raise ValueError('Generation requires a drawing or a requirements manifest.')
         result.machine_snapshot = machine
         save('machine.json', json.dumps(machine, indent=2))
-        ai_checks = []
         if drawings and manifest and reviewer:
             event(JobStage.requirements, 'Independently checking extracted dimensions against the original drawing')
             try:
                 review = review_extraction(reviewer, manifest, drawings, inputs.notes)
                 result.extraction_review = review.model_dump(mode='json')
                 save('drawing_review.json', review)
-                ai_checks.append(review_check('drawing_review', 'Independent drawing review', review))
+                evidence.append(review_check('drawing_review', 'Independent drawing review', review))
             except Exception as e:
                 log(f'Drawing review failed: {e}')
-                ai_checks.append(review_check('drawing_review', 'Independent drawing review', None, str(e)))
+                evidence.append(review_check('drawing_review', 'Independent drawing review', None, str(e)))
         previous, report, critique = None, None, None
         iterations = min(3, max(1, inputs.max_iterations)) if model_planner and inputs.mode == 'generate' else 1
         for iteration in range(1, iterations + 1):
@@ -136,7 +162,7 @@ def run_job(inputs: JobInputs, emit, ask) -> JobResult:
             report = verify_program(nc, manifest, inputs.machine_id, inputs.setup_id,
                                     assume_start_at_reference=inputs.mode == 'generate', unfulfilled=unfulfilled,
                                     include_playback=True, machine_override=machine)
-            report.checks.extend(ai_checks)
+            add_evidence(report, evidence)
             if reviewer and manifest:
                 event(JobStage.critique, 'Independent AI review of the original drawing and final NC')
                 try:
@@ -161,6 +187,8 @@ def run_job(inputs: JobInputs, emit, ask) -> JobResult:
             if len(reference.splitlines()) > 20000:
                 raise ValueError('Reference NC exceeds 20,000 lines.')
             result.reference_verification = verify_program(reference, manifest, inputs.machine_id, inputs.setup_id, machine_override=machine)
+            add_evidence(result.reference_verification, evidence)
+            finalize(result.reference_verification)
             save('reference_verification.md', report_markdown(result.reference_verification))
         result.release = report.release
         reasons = report.verdict_reasons
