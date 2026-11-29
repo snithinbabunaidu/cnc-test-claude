@@ -667,6 +667,8 @@
     if (job.status !== "failed") { card.hidden = true; return; }
       $("#error-text").textContent = job.error || "unknown error";
       $("#error-bundle").href = `/api/jobs/${encodeURIComponent(job.id)}/bundle`;
+      $("#error-sheet").hidden = !(job.result && job.result.nc_text);
+      $("#error-sheet").href = `/api/jobs/${encodeURIComponent(job.id)}/setup-sheet`;
     card.hidden = false;
   }
 

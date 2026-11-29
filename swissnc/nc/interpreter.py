@@ -241,7 +241,7 @@ class Interpreter:
                 else:
                     st.tool, st.offset = divmod(t, 100) if t >= 100 else (t, 0)
                     note = f"T{raw} -> tool {st.tool}, offset {st.offset}"
-                out.append(Motion("tool_change", blk, tool=st.tool, note=note))
+                out.append(Motion("tool_change", blk, tool=st.tool, offset=st.offset, note=note))
 
             # ---- M codes: semantics come from the machine profile; generic FANUC otherwise
             for m in mcodes:

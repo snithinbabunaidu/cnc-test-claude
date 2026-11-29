@@ -185,7 +185,7 @@
       <section id="error-card" class="card error-card" hidden>
         <h3>Job failed</h3>
         <pre id="error-text"></pre>
-        <a id="error-bundle" class="btn">Download diagnostic bundle</a>
+        <div class="actions"><a id="error-bundle" class="btn">Download diagnostic bundle</a><a id="error-sheet" class="btn" target="_blank" rel="noopener" hidden>Open setup sheet</a></div>
       </section>
 
       <section id="result-panel" class="card result-panel" hidden>
@@ -250,6 +250,11 @@
           <h3>Original inputs</h3><div id="drawing-links" class="actions"></div>
           <h3>Independent AI findings</h3><div id="ai-findings"></div>
           <h3>Reference program comparison</h3><div id="reference-report"></div>
+          <div id="setup-sheet" hidden>
+            <h3>Setup sheet</h3>
+            <p class="hint">What to set at the machine for this program: bar, guide bushing and collet, tools and offsets, work zero, and the open questions. Print the opened sheet with Ctrl+P.</p>
+            <div class="actions"><a id="sheet-open" class="button-link" target="_blank" rel="noopener">Open setup sheet</a><a id="sheet-save" class="button-link" download>Save setup sheet</a></div>
+          </div>
           <h3>Human review</h3>
           <details class="manual-panel"><summary>Saved machine and setup for this job</summary><pre id="review-setup" class="setup-details"></pre></details>
           <p class="scope-note">Approval records an engineering review of this HEAD1 draft. It does not qualify the machine profile or authorize unattended production.</p>

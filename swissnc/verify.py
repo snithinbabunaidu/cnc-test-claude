@@ -66,6 +66,24 @@ def sha256_text(s: str) -> str:
     return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
 
+def machine_for_run(machine: dict, setup: dict, assume_start_at_reference: bool) -> dict:
+    """The machine as a program is read for one setup: the setup's values override the profile's, and with
+    assume_start_at_reference the axes start at the setup's reference position."""
+    view = dict(machine)
+    for k in ("reference_position_work_coords", "initial_position_work_coords", "tool_to_bushing_gap", "g71_type2_supported"):
+        if k in setup:
+            view[k] = setup[k]
+    if assume_start_at_reference and "reference_position_work_coords" in setup:
+        view["initial_position_work_coords"] = setup["reference_position_work_coords"]
+    return view
+
+
+def largest_bar(manifest: RequirementsManifest | None, setup: dict, nominal: float) -> float:
+    """The largest bar diameter a check allows for: the nominal one plus the stock tolerance."""
+    plus = manifest.stock_diameter.plus if (manifest and manifest.stock_diameter) else 0.0
+    return nominal + (plus or float(setup.get("stock_tolerance", 0.0)))
+
+
 def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_id: str = "star_sv32jii_fanuc18itb",
                    setup_id: str = "default", stock_diameter: float | None = None, stock_front_z: float | None = None,
                    covered_feature_ids: set[str] | None = None, title: str = "",
@@ -85,13 +103,7 @@ def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_
     stock = Stock(diameter=stock_diameter, z_front=stock_front_z, z_back=float(setup.get("modeled_bar_length", 8.0)))
 
     prog = parse_program(nc_text)
-    machine_for_interp = dict(machine)
-    for k in ("reference_position_work_coords", "initial_position_work_coords", "tool_to_bushing_gap", "g71_type2_supported"):
-        if k in setup:
-            machine_for_interp[k] = setup[k]
-    if assume_start_at_reference and "reference_position_work_coords" in setup:
-        machine_for_interp["initial_position_work_coords"] = setup["reference_position_work_coords"]
-    machine = machine_for_interp
+    machine = machine_for_run(machine, setup, assume_start_at_reference)
     interp = Interpreter(machine)
     res = interp.run(prog)
     tools = build_tools(machine, setup_id)
@@ -99,8 +111,7 @@ def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_
     sim = TurningSimulator(stock, tools, tolerance=tolerance, keep_history=True).run(res.motions)
     # Clearance and depth of cut are judged on the largest bar the stock tolerance allows; the finished
     # profile and the playback use the nominal bar.
-    plus = manifest.stock_diameter.plus if (manifest and manifest.stock_diameter) else 0.0
-    largest = stock_diameter + (plus or float(setup.get("stock_tolerance", 0.0)))
+    largest = largest_bar(manifest, setup, stock_diameter)
     worst = TurningSimulator(Stock(diameter=largest, z_front=stock_front_z, z_back=stock.z_back), tools,
                              tolerance=tolerance, keep_history=True).run(res.motions)
 

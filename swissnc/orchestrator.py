@@ -19,6 +19,7 @@ from .post.fanuc18itb import post_process
 from .requirements import inches
 from .schemas import CheckResult, Finding, JobResult, JobStage, PipelineEvent, RequirementsManifest, Status
 from .settings import read_settings
+from .setup_sheet import setup_sheet_html
 from .verify import finalize, load_machine, report_markdown, verify_program
 
 DRAWING_EXT = {'.pdf', '.png', '.jpg', '.jpeg'}
@@ -80,6 +81,13 @@ def run_job(inputs: JobInputs, emit, ask, confirm=None) -> JobResult:
         artifacts.mkdir(parents=True, exist_ok=True)
         text = value if isinstance(value, str) else value.model_dump_json(indent=2)
         (artifacts / name).write_text(text, encoding='utf-8')
+
+    def save_setup_sheet():
+        try:
+            save('setup_sheet.html', setup_sheet_html(result, mode=inputs.mode, setup_id=inputs.setup_id,
+                                                      job_id=Path(inputs.job_dir).name, files=inputs.files))
+        except Exception as e:  # the app builds the sheet again on request; the verdict does not depend on it
+            log(f'The setup sheet could not be written: {e}')
 
     try:
         options = inputs.options or read_settings().model_dump()
@@ -229,6 +237,7 @@ def run_job(inputs: JobInputs, emit, ask, confirm=None) -> JobResult:
                 result.summary += f' (and {len(reasons) - 1} more)'
         result.summary += '. HEAD1 turning evaluation; not a production machine release.'
         event(JobStage.gate, result.summary)
+        save_setup_sheet()
         save('result.json', result)
         emit(PipelineEvent(type='done', stage=JobStage.done, message=result.summary))
         return result
@@ -237,5 +246,7 @@ def run_job(inputs: JobInputs, emit, ask, confirm=None) -> JobResult:
         result.summary = f'Job stopped during {stage.value}: {e}'
         result.release = Status.NOT_RUN
         save('error.txt', traceback.format_exc())
+        if result.nc_text:
+            save_setup_sheet()
         emit(PipelineEvent(type='error', stage=stage, message=result.summary))
         return result

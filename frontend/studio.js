@@ -244,6 +244,9 @@
         : r.verification?.verdict === 'QUESTION' ? 'Approval is locked until the open questions under Verification are answered. A diagnostic bundle remains available.'
         : 'Approval is blocked. See Verification for the reasons; a diagnostic bundle remains available.';
       $('bundle-link').href = `/api/jobs/${job.id}/bundle`;
+      $('setup-sheet').hidden = !r.nc_text;
+      $('sheet-open').href = `/api/jobs/${job.id}/setup-sheet`;
+      $('sheet-save').href = `/api/jobs/${job.id}/setup-sheet?download=true`;
     }
   };
 })();
