@@ -1,12 +1,17 @@
 """Local drawing -> structured plan -> NC -> independent review -> simulation."""
 from __future__ import annotations
 import copy
+import hashlib
 import json
 import traceback
 from pathlib import Path
 
 from .agents.agents import critique_program, extract_requirements, plan_operations, review_extraction
+from .checks.confirmation import open_items
 from .checks.drawing_text import check_drawing_text, pdf_text
+from .checks.geometry import check_geometry
+from .confirm import apply_review, as_machine_read, confirm_request
+from .drawing_pages import prepare
 from .llm.local import LocalLLM
 from .pipeline import JobInputs
 from .planner_default import default_plan
@@ -14,12 +19,10 @@ from .post.fanuc18itb import post_process
 from .requirements import inches
 from .schemas import CheckResult, Finding, JobResult, JobStage, PipelineEvent, RequirementsManifest, Status
 from .settings import read_settings
-from .verify import NOT_COVERED, finalize, load_machine, report_markdown, verify_program
+from .verify import finalize, load_machine, report_markdown, verify_program
 
 DRAWING_EXT = {'.pdf', '.png', '.jpg', '.jpeg'}
 NC_EXT = {'.nc', '.txt'}
-TEXT_ONLY = ("Drawing numbers were compared with the PDF's text only; a number taken from the wrong place "
-             "can still pass.")
 
 
 def drawing_checks(manifest, drawings, notes, log):
@@ -37,11 +40,17 @@ def drawing_checks(manifest, drawings, notes, log):
     return [check_drawing_text(manifest, text, notes)] if text else []
 
 
-def add_evidence(report, evidence):
-    """Add the checks on the requirements themselves: they apply to every program judged against them."""
-    report.checks.extend(evidence)
-    if any(c.id == 'drawing_text' for c in evidence):
-        report.not_covered = [TEXT_ONLY if item == NOT_COVERED[0] else item for item in report.not_covered]
+def confirm_step(manifest, drawings, hashes, notes, artifacts, confirm, log):
+    """Ask a person to check the open values. Returns the requirements and the record (None if skipped)."""
+    warnings = [f.message for c in drawing_checks(manifest, drawings, notes, lambda _: None) for f in c.findings]
+    try:
+        warnings += [f.message for f in check_geometry(inches(manifest)).findings]
+    except ValueError as e:
+        warnings.append(str(e))
+    response = confirm(confirm_request(manifest, prepare(drawings, artifacts, log), warnings))
+    if not response or response.get('skip'):
+        return manifest, None
+    return apply_review(manifest, response, hashes)
 
 
 def review_check(cid, title, review, error=None):
@@ -54,7 +63,7 @@ def review_check(cid, title, review, error=None):
                        findings=findings, summary=getattr(review, 'summary', getattr(review, 'one_line_verdict', '')))
 
 
-def run_job(inputs: JobInputs, emit, ask) -> JobResult:
+def run_job(inputs: JobInputs, emit, ask, confirm=None) -> JobResult:
     result = JobResult()
     stage = JobStage.ingest
 
@@ -96,7 +105,8 @@ def run_job(inputs: JobInputs, emit, ask) -> JobResult:
             if llm is None:
                 raise ValueError('Enable Local AI in setup and download a vision model to read this drawing, or supply manual requirements.')
             event(JobStage.requirements, 'Reading the drawing locally')
-            manifest = extract_requirements(llm, drawings, inputs.notes, machine, setup)
+            # whatever a model says about its own values, no person has seen them yet
+            manifest = as_machine_read(extract_requirements(llm, drawings, inputs.notes, machine, setup))
             for _ in range(2):
                 questions = [q for q in manifest.questions if q.blocking]
                 if not questions:
@@ -105,10 +115,27 @@ def run_job(inputs: JobInputs, emit, ask) -> JobResult:
                 answers = ask(questions)
                 if not answers:
                     break
-                manifest = extract_requirements(llm, drawings, inputs.notes, machine, setup, prior=manifest, answers=answers)
+                manifest = as_machine_read(extract_requirements(
+                    llm, drawings, inputs.notes, machine, setup, prior=manifest, answers=answers))
         evidence = []  # checks on the requirements themselves, added to every verification report
         if manifest:
             save('manifest_original.json', manifest)
+            hashes = sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in drawings)
+            if manifest.review and hashes and sorted(manifest.review.drawings) != hashes:
+                log('These requirements were confirmed against a different drawing, so the confirmations are not used.')
+                manifest = as_machine_read(manifest)
+            if confirm and any(open_items(manifest)):
+                event(JobStage.confirm, 'Check the values against the drawing')
+                manifest, record = confirm_step(manifest, drawings, hashes, inputs.notes,
+                                                Path(inputs.job_dir) / 'artifacts', confirm, log)
+                if record is None:
+                    log('Nothing was confirmed; the verdict will ask for it.')
+                else:
+                    result.confirmation = record
+                    save('confirmation.json', json.dumps(record, indent=2))
+                    save('manifest_confirmed.json', manifest)
+                    log(f"{record['reviewer'] or 'Nobody'} confirmed {len(record['confirmed'])} value(s); "
+                        f"{len(record['open'])} item(s) still open")
             evidence += drawing_checks(manifest, drawings, inputs.notes, log)
             manifest = inches(manifest)
             if not manifest.features or len(manifest.features) > 100:
@@ -162,7 +189,7 @@ def run_job(inputs: JobInputs, emit, ask) -> JobResult:
             report = verify_program(nc, manifest, inputs.machine_id, inputs.setup_id,
                                     assume_start_at_reference=inputs.mode == 'generate', unfulfilled=unfulfilled,
                                     include_playback=True, machine_override=machine)
-            add_evidence(report, evidence)
+            report.checks.extend(evidence)
             if reviewer and manifest:
                 event(JobStage.critique, 'Independent AI review of the original drawing and final NC')
                 try:
@@ -187,7 +214,7 @@ def run_job(inputs: JobInputs, emit, ask) -> JobResult:
             if len(reference.splitlines()) > 20000:
                 raise ValueError('Reference NC exceeds 20,000 lines.')
             result.reference_verification = verify_program(reference, manifest, inputs.machine_id, inputs.setup_id, machine_override=machine)
-            add_evidence(result.reference_verification, evidence)
+            result.reference_verification.checks.extend(evidence)
             finalize(result.reference_verification)
             save('reference_verification.md', report_markdown(result.reference_verification))
         result.release = report.release

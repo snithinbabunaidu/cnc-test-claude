@@ -16,3 +16,12 @@ def verified_machine():
     for material in machine["materials"].values():
         material["verified"] = True
     return machine
+
+
+@pytest.fixture
+def confirm_all():
+    """A person who agrees with every open value on the confirm screen. For tests only."""
+    def answer(request):
+        values = {i["key"]: {k: i[k] for k in ("value", "plus", "minus")} for i in request["items"] if i["open"]}
+        return {"reviewer": "Test machinist", "values": values, "material_confirmed": True, "complete": True}
+    return answer

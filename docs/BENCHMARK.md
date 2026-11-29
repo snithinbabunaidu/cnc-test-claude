@@ -22,6 +22,13 @@ effects. `misreads` needs no model: it plants reading mistakes and counts what t
 python -m swissnc.bench misreads --count 1000 --seed 50000 --json misreads.json
 ```
 
+`screen` needs no model either: it counts how many values a person checks on the confirm screen and how
+many of them the screen can mark on the drawing.
+
+```bash
+python -m swissnc.bench screen --count 1000 --seed 80000
+```
+
 The set is not stored in the repository: case `i` is rebuilt from seed `i`, identically on a machine
 with the same fonts.
 
@@ -112,3 +119,19 @@ Read these numbers narrowly:
 - Swapped numbers pass because only the text is compared, not where it sits. Catching them needs the
   dimension's position on the page, or a second reader.
 - Length tolerances are not compared, so no mistake in them was planted.
+
+### Confirm screen
+
+29 November 2026. 1,000 PDF drawings from seed 80000, not used while building the screen. Correct
+requirements, every value taken as read by a program.
+
+| Measured | Result |
+| --- | --- |
+| values a person checks per drawing | median 14 (6 to 24) |
+| values with a printed number the screen marks | 11,324 of 13,813 (82%) |
+| printed dimensions marked where they were written | 9,074 of 9,074 |
+
+The unmarked values are not printed as they stand, mostly positions that follow from chained lengths and
+chamfer diameters that follow from the chamfer's size; a person traces those on the drawing. A mark shows
+where a number is printed, not that it belongs to that feature. Time per drawing has not been measured,
+and shop drawings carry far more than these.

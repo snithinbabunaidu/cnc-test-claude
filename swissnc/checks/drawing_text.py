@@ -5,8 +5,8 @@ requirements is looked up in that text, and every printed diameter and length mu
 catches invented and misread numbers and dropped dimensions without any model. It cannot catch two
 printed numbers taken for one another, or a reader and a person making the same mistake.
 
-Values a machine read (source "drawing") that cannot be found become questions. Values a person typed
-or confirmed are only warned about.
+Values a program read that cannot be found become questions. Values a person typed or confirmed are
+only warned about.
 """
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..partmodel import PROFILE_KINDS
-from ..schemas import CheckResult, Dim, FeatureKind, Finding, RequirementsManifest, Source, Status
+from ..schemas import CheckResult, Dim, FeatureKind, Finding, RequirementsManifest, Status
+from .confirmation import PERSON_SOURCES
 
 _N = r"(?:\d+\.\d+|\.\d+|\d+)"
 _TOLERANCE = rf"(?:\s*±\s*(?P<sym>{_N})|\s*\+\s*(?P<plus>{_N})\s*/?\s*-\s*(?P<minus>{_N}))?"
@@ -30,7 +31,7 @@ _NOT_DIMENSIONS = re.compile(r"\b(TITLE|DWG|REV|MATERIAL|CONDITION|UNITS|SCALE|D
                              r"BURRS?|TOLERANCES?)\b|^\s*\d+\.\s+[A-Z]")
 _SAME = 1e-6
 _MOST_SUMS = 200_000
-_SCAN_SHARE = 0.5  # a page this much covered by pictures is a scan: any text on it was recognized, not written by CAD
+SCAN_SHARE = 0.5  # a page this much covered by pictures is a scan: any text on it was recognized, not written by CAD
 
 
 @dataclass(frozen=True)
@@ -63,7 +64,7 @@ def pdf_text(path: Path) -> str:
         pages = []
         for index in range(len(document)):
             page = document[index]
-            if _picture_share(page) < _SCAN_SHARE:
+            if picture_share(page) < SCAN_SHARE:
                 textpage = page.get_textpage()
                 pages.append(textpage.get_text_bounded())
                 textpage.close()
@@ -74,7 +75,7 @@ def pdf_text(path: Path) -> str:
     return text if len(re.findall(r"\d", text)) >= 4 else ""
 
 
-def _picture_share(page) -> float:
+def picture_share(page) -> float:
     """How much of a page raster pictures cover (a scan stored as strips adds up to the whole page)."""
     from pypdfium2.raw import FPDF_PAGEOBJ_IMAGE
     left, bottom, right, top = page.get_bbox()
@@ -162,11 +163,11 @@ def check_drawing_text(manifest: RequirementsManifest, text: str, notes: str = "
     typed = parse_drawing_text(notes, manifest.unit)
     close = lambda a, b: abs(a - b) <= _SAME
     dims = [d for f in manifest.features for d in (f.z_start, f.z_end, f.diameter, f.diameter_end) if d is not None]
-    machine_read = any(d.source == Source.drawing for d in dims)
+    machine_read = any(d.source not in PERSON_SOURCES for d in dims)
     problems: list[tuple[str, bool]] = []  # message, blocks
 
     def flag(message: str, dim: Dim | None = None):
-        blocks = dim.source == Source.drawing if dim is not None else machine_read
+        blocks = dim.source not in PERSON_SOURCES if dim is not None else machine_read
         if (message, blocks) not in problems:
             problems.append((message, blocks))
 
@@ -243,7 +244,7 @@ def check_drawing_text(manifest: RequirementsManifest, text: str, notes: str = "
             flag(f"the drawing shows {p.text.strip()} but no distance in the requirements matches it")
 
     stock = manifest.stock_diameter
-    if stock is not None and stock.source == Source.drawing:
+    if stock is not None and stock.source not in PERSON_SOURCES:
         diameter_check("stock diameter", stock, drawing.stock + typed.stock + typed.diameters + drawing.diameters)
     if manifest.material and not _material_written(manifest.material, drawing.everything, notes):
         flag(f"material {manifest.material!r} is not written on the drawing or in the notes")

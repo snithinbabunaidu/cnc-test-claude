@@ -5,11 +5,12 @@
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
 
-  const STAGE_ORDER = ["queued", "ingest", "requirements", "clarify", "plan", "post", "verify", "critique", "gate", "done", "failed"];
+  const STAGE_ORDER = ["queued", "ingest", "requirements", "clarify", "confirm", "plan", "post", "verify", "critique", "gate", "done", "failed"];
   const STATUS_CLASS = {
     PASS: "badge-pass", FAIL: "badge-fail", WARN: "badge-warn",
     UNKNOWN: "badge-neutral", UNSUPPORTED: "badge-neutral", NOT_RUN: "badge-neutral",
-    queued: "badge-neutral", running: "badge-info", waiting_for_answers: "badge-warn", done: "badge-pass", failed: "badge-fail",
+    queued: "badge-neutral", running: "badge-info", waiting_for_answers: "badge-warn", waiting_for_confirmation: "badge-warn",
+    done: "badge-pass", failed: "badge-fail",
     GO: "badge-pass", NO_GO: "badge-fail", QUESTION: "badge-warn",
   };
   const VERDICT_LABEL = { GO: "Go · first part", NO_GO: "No-go", QUESTION: "Question" };
@@ -86,6 +87,12 @@
   function fmtNum(v, digits) {
     if (v === null || v === undefined) return "";
     return typeof v === "number" ? (Number.isInteger(v) ? String(v) : v.toFixed(digits === undefined ? 4 : digits)) : String(v);
+  }
+
+  // one side of a change made on the confirm screen: a dimension with its tolerance, or a text
+  function shownChange(side) {
+    if (!side || typeof side !== "object") return side || "nothing";
+    return side.plus || side.minus ? `${side.value} +${side.plus}/-${side.minus}` : String(side.value);
   }
 
   function dimCell(dim) {
@@ -247,6 +254,17 @@
     return { value, plus: t, minus: t, unit: unit || "in", source: "user", confidence: 1.0 };
   }
 
+  // A loaded value that is left alone keeps where it came from, so a program's reading does not become a
+  // person's by passing through the form. A value someone changes is theirs.
+  function formDim(loaded, value, tol, tolUntouched, unit) {
+    if (!loaded) return userDim(value, tol, unit);
+    const dim = Object.assign({}, loaded, { unit });
+    if (!tolUntouched) dim.plus = dim.minus = Math.abs(tol || 0);
+    if (value !== loaded.value) Object.assign(dim, { value, source: "user", confidence: 1.0, note: null });
+    else if (unit !== (loaded.unit || "in") && dim.source === "confirmed") dim.source = "drawing";
+    return dim;
+  }
+
   function manualFeatureCount() {
     return $$("#feature-list .feat").length;
   }
@@ -267,6 +285,9 @@
     const row = el("div", { class: "feat" });
     // Feature fields the form has no inputs for (length, angle, radius, notes, ...) ride along untouched.
     row._extra = data._extra || {};
+    row._loaded = data._loaded || {};
+    row._fromJob = !!data._loaded;
+    row._loadedTol = data.tol === null || data.tol === undefined ? "" : String(data.tol);
     const kind = el("select", { class: "feat-kind", title: "Feature kind" });
     FEATURE_KINDS.forEach((k) => kind.appendChild(el("option", { value: k, text: k })));
     kind.value = FEATURE_KINDS.includes(data.kind) ? data.kind : "od_cylinder";
@@ -334,9 +355,10 @@
       const feat = { id, kind: $(".feat-kind", row).value, description: $(".feat-desc", row).value.trim() };
       const get = (f) => $(`.feat-num[data-field="${f}"]`, row).value;
       const tol = parseNum(get("tol"), `${id} tol`) || 0;
+      const tolUntouched = get("tol").trim() === row._loadedTol;
       FEATURE_NUM_FIELDS.forEach((f) => {
         const v = parseNum(get(f), `${id} ${f}`);
-        if (v !== null) feat[f] = userDim(v, tol, unit);
+        if (v !== null) feat[f] = formDim(row._loaded[f], v, tol, tolUntouched, unit);
       });
       Object.entries(row._extra || {}).forEach(([k, v]) => { if (!(k in feat)) feat[k] = v; });
       return feat;
@@ -348,14 +370,20 @@
       unit,
       material: $("#m-material").value.trim(),
       material_condition: $("#m-material-condition").value,
-      stock_diameter: stockDia === null ? null : userDim(stockDia, stockTol, unit),
-      overall_length: overall === null ? null : userDim(overall, extra.overall_length_tol || 0, unit),
+      stock_diameter: stockDia === null ? null
+        : formDim(extra.stock, stockDia, stockTol, $("#m-stock-tol").value.trim() === extra.stockTol, unit),
+      overall_length: overall === null ? null : formDim(extra.overall, overall, extra.overall_length_tol || 0, true, unit),
       general_tolerance: generalTol || null,
       features,
       notes: Array.isArray(extra.notes) ? extra.notes : [],
       questions: [],
       extraction_notes: Array.isArray(extra.extraction_notes) ? extra.extraction_notes : [],
+      review: extra.review || null,
     };
+    // "Nothing is missing" was said about the loaded list: a person who removed from it must say so again.
+    if (m.review && $$("#feature-list .feat").filter((row) => row._fromJob).length < extra.featureCount) {
+      m.review = Object.assign({}, m.review, { complete: false });
+    }
     return m;
   }
 
@@ -379,6 +407,11 @@
       notes: m.notes || [],
       extraction_notes: m.extraction_notes || [],
       overall_length_tol: m.overall_length ? dimTol(m.overall_length) : 0,
+      stock: m.stock_diameter || null,
+      stockTol: $("#m-stock-tol").value.trim(),
+      overall: m.overall_length || null,
+      review: m.review || null,
+      featureCount: (m.features || []).length,
     };
     (m.features || []).forEach((f) => {
       const data = { kind: f.kind, description: f.description || "" };
@@ -388,6 +421,7 @@
         tol = Math.max(tol, dimTol(f[k]));
       });
       data.tol = tol || "";
+      data._loaded = Object.fromEntries(FEATURE_NUM_FIELDS.filter((k) => f[k]).map((k) => [k, f[k]]));
       const extra = {};
       Object.entries(f).forEach(([k, v]) => {
         if (["id", "kind", "description", "z_start", "z_end", "diameter", "diameter_end"].includes(k)) return;
@@ -453,6 +487,7 @@
   // ------------------------------------------------------------------ job view
   function resetJobView() {
     window.studio.reset();
+    window.confirmStep.reset();
     $("#event-log").innerHTML = "";
     state.stageBlocks = new Map();
     state.currentStage = null;
@@ -488,7 +523,7 @@
       try { ev = JSON.parse(m.data); } catch (_) { return; }
       if (ev.type === "done") { refreshStatus(); return; }
       appendEvent(ev);
-      if (ev.type === "question" || ev.type === "error" || ev.type === "stage") refreshStatus();
+      if (["question", "confirm", "error", "stage"].includes(ev.type)) refreshStatus();
     };
     es.onerror = () => {
       // EventSource reconnects on its own (with Last-Event-ID). If the job is finished, stop.
@@ -505,6 +540,7 @@
     state.job = job;
     renderJobHeader(job);
     renderQuestions(job);
+    window.confirmStep.render(job);
     renderError(job);
     renderResult(job);
     if (job.status === "done" || job.status === "failed") {
@@ -707,7 +743,10 @@
     mh.innerHTML = "";
     if (m) {
       [["Part", m.part_name], ["Drawing", m.drawing_ref], ["Rev", m.revision], ["Unit", m.unit], ["Material", [m.material, m.material_condition].filter(Boolean).join(", ")],
-        ["Stock dia", m.stock_diameter ? fmtNum(m.stock_diameter.value) : ""], ["Overall length", m.overall_length ? fmtNum(m.overall_length.value) : ""], ["General tol", m.general_tolerance]]
+        ["Stock dia", m.stock_diameter ? fmtNum(m.stock_diameter.value) : ""], ["Overall length", m.overall_length ? fmtNum(m.overall_length.value) : ""], ["General tol", m.general_tolerance],
+        ["Checked by", m.review ? `${m.review.by} (${fmtDate(m.review.at)})` : ""],
+        ["Changed while checking", ((r.confirmation && r.confirmation.changes) || [])
+          .map((c) => `${c.label}: ${shownChange(c.from)} to ${shownChange(c.to)}`).join("; ")]]
         .filter(([, val]) => val)
         .forEach(([k, val]) => mh.appendChild(el("span", null, [el("b", { text: k + ":" }), document.createTextNode(val)])));
     }
@@ -789,6 +828,7 @@
     initManualPanel();
     initResultPanel();
     window.studio.init(refreshStatus, loadConfig);
+    window.confirmStep.init(refreshStatus);
     await loadConfig();
     await loadJobList();
     state.listTimer = setInterval(loadJobList, 8000);

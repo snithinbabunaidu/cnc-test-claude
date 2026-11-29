@@ -49,6 +49,19 @@ with a key, the drawing and the requirements are sent to the model provider.
    tool holder lead angle, safe start position) and the material's cutting limits. Only then set
    `verified: true`; the checker is only as right as that file.
 
+## Check what a program read
+
+If a model read the drawing, or the requirements come from a file without your marks, the job stops and
+shows each open value beside the drawing:
+
+1. Select a value. On a PDF with text, the screen marks where it is printed.
+2. If it is right, press Enter (or Confirm). If not, type the right value, then press Enter.
+3. Confirm the material, and tick that nothing on the drawing is missing from the list. To add or remove
+   a whole feature, finish or skip, edit the requirements in the form and start again.
+4. Enter your name and choose Continue. Anything left open ends the job in a **Question**; so does Skip.
+
+Values you type into the Requirements panel yourself need no confirmation.
+
 ## Audit an existing program (no key)
 
 1. Drop the .nc file, choose Audit. Optionally fill the Requirements panel so the finished

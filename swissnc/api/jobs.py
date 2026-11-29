@@ -3,8 +3,8 @@
 * In-memory dict of jobs, mirrored to ``data/jobs/<id>/job.json``.
 * One worker thread per job runs ``swissnc.pipeline.run_job``.
 * ``emit`` appends the event to the job history and fans it out to every SSE
-  subscriber queue; ``ask`` parks the worker on a ``threading.Event`` until the
-  UI posts answers.
+  subscriber queue; ``ask`` and ``confirm`` park the worker on a ``threading.Event``
+  until the UI posts answers or the checked values.
 * If ``swissnc.orchestrator`` cannot be imported a stub run is used; with
   ``SWISSNC_FAKE_PIPELINE=1`` a fake end-to-end run (with one question) is used.
 """
@@ -45,8 +45,8 @@ from ..schemas import (
 )
 
 DEFAULT_MACHINE_ID = "star_sv32jii_fanuc18itb"
-STATUSES = ("queued", "running", "waiting_for_answers", "done", "failed")
-ACTIVE_STATUSES = ("queued", "running", "waiting_for_answers")
+STATUSES = ("queued", "running", "waiting_for_answers", "waiting_for_confirmation", "done", "failed")
+ACTIVE_STATUSES = ("queued", "running", "waiting_for_answers", "waiting_for_confirmation")
 
 # Sentinel pushed to subscriber queues when a job finishes.
 _DONE = None
@@ -68,6 +68,7 @@ class Job:
     status: str = "queued"
     stage: str = JobStage.queued.value
     questions: list[dict] = field(default_factory=list)
+    confirm_request: Optional[dict] = None  # values waiting to be checked against the drawing
     result: Optional[dict] = None
     error: Optional[str] = None
     summary: str = ""
@@ -81,6 +82,8 @@ class Job:
     answer_event: threading.Event = field(default_factory=threading.Event)
     answers: dict[str, str] = field(default_factory=dict)
     proceed_with_defaults: bool = False
+    confirm_event: threading.Event = field(default_factory=threading.Event)
+    confirm_response: Optional[dict] = None
 
     @property
     def finished(self) -> bool:
@@ -106,6 +109,7 @@ class Job:
                 "notes": self.notes,
                 "files": [p.name for p in self.files],
                 "questions": self.questions,
+                "confirm_request": self.confirm_request,
                 "result": self.result,
                 "error": self.error,
                 "finished_at": self.finished_at,
@@ -277,6 +281,41 @@ class JobStore:
             job.proceed_with_defaults = bool(proceed_with_defaults)
             job.answer_event.set()
 
+    # -- confirm ------------------------------------------------------------
+    def confirm(self, job: Job, request: dict) -> dict | None:
+        """Called from the worker thread. Blocks until a person's check is posted."""
+        with self._lock:
+            job.confirm_request = request
+            job.confirm_response = None
+            job.confirm_event.clear()
+            job.status = "waiting_for_confirmation"
+            self._persist(job)
+        open_count = sum(item["open"] for item in request["items"])
+        self.emit(job, PipelineEvent(type="confirm", stage=JobStage.confirm,
+                                     message=f"{open_count} value(s) to check against the drawing"))
+        job.confirm_event.wait()
+        with self._lock:
+            response = job.confirm_response
+            job.confirm_request = None
+            job.status = "running"
+            self._persist(job)
+        return response
+
+    def post_confirmation(self, job: Job, response: dict) -> None:
+        with self._lock:
+            if job.status != "waiting_for_confirmation" or job.confirm_event.is_set():
+                raise ValueError("job is not waiting for values to be confirmed")
+            if not response.get("skip"):
+                known = {item["key"] for item in job.confirm_request["items"]}
+                unknown = sorted(set(response.get("values") or {}) - known)
+                if unknown:
+                    raise ValueError(f"unknown value(s): {', '.join(unknown)}")
+                anything = response.get("values") or response.get("material_confirmed") or response.get("complete")
+                if anything and not str(response.get("reviewer") or "").strip():
+                    raise ValueError("Enter your name to confirm values.")
+            job.confirm_response = response
+            job.confirm_event.set()
+
     # -- lifecycle ----------------------------------------------------------
     def start(self, job: Job) -> None:
         t = threading.Thread(target=self._run, args=(job,), name=f"job-{job.id}", daemon=True)
@@ -296,6 +335,7 @@ class JobStore:
                 job.stage = JobStage.failed.value
                 job.summary = job.summary or f"failed: {job.error}"
             job.questions = []
+            job.confirm_request = None
             job.finished_at = _now_iso()
             self._persist(job)
             for q in list(job.subscribers):
@@ -309,6 +349,7 @@ class JobStore:
 
         emit: Callable[[PipelineEvent], None] = lambda ev: self.emit(job, ev)
         ask: Callable[[list[Question]], dict[str, str]] = lambda qs: self.ask(job, qs)
+        confirm: Callable[[dict], Optional[dict]] = lambda request: self.confirm(job, request)
         inputs = JobInputs(
             job_dir=job.dir,
             files=list(job.files),
@@ -331,7 +372,7 @@ class JobStore:
                 else:
                     from ..pipeline import run_job
 
-                    result = run_job(inputs, emit, ask)
+                    result = run_job(inputs, emit, ask, confirm)
             self._finish(job, result=result)
         except Exception as e:  # noqa: BLE001 - the worker must never die silently
             tb = traceback.format_exc()

@@ -26,8 +26,11 @@ program, is available. Export unlocks after a **Go** and the four-item review.
 5. Clear any demo features from the manual form. Upload one part's PDF/PNG/JPG drawing.
 6. Enter material, material condition, stock size and any setup notes. Optionally attach one matching `.nc` reference file.
 7. Choose Generate, select the available Star machine/setup, and start the job.
-8. Answer essential questions if the drawing is incomplete. The app performs separate drawing and NC reviews automatically.
-9. Review the finished simulation and evidence. Required AI failures or mismatches block approval; they cannot waive failed deterministic checks.
+8. Answer essential questions if the drawing is incomplete.
+9. Check each value the model read against the drawing: select it, press Enter if it is right or correct
+   it first, confirm the material and that nothing is missing, and enter your name. Anything left open
+   ends in a **Question**. The app then plans from your values and runs separate drawing and NC reviews.
+10. Review the finished simulation and evidence. Required AI failures or mismatches block approval; they cannot waive failed deterministic checks.
 
 Models are NOT included inside the executable. Model quality and speed depend on the PC and drawing;
 the app does not claim that a particular model is qualified for CNC. CPU inference can be slow.

@@ -10,6 +10,7 @@ from enum import Enum
 from typing import Literal, Optional
 
 from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field
+from pydantic.json_schema import SkipJsonSchema
 
 
 class BaseModel(PydanticBaseModel):
@@ -23,6 +24,7 @@ class Source(str, Enum):
     user = "user"  # answered by the user in the clarification step
     assumed = "assumed"  # filled by the system; must be flagged in the report
     reference_nc = "reference_nc"  # inferred from a reference program
+    confirmed = "confirmed"  # read by a program, then checked against the drawing by a person
 
 
 class Dim(BaseModel):
@@ -83,6 +85,15 @@ class Question(BaseModel):
     blocking: bool = True
 
 
+class Review(BaseModel):
+    """A person's check, against the drawing, of values a program read."""
+    by: str
+    at: str = ""
+    drawings: list[str] = Field(default_factory=list)  # sha256 of the drawing files that were checked
+    material: bool = False  # material and condition are right
+    complete: bool = False  # nothing on the drawing is missing from the requirements
+
+
 class RequirementsManifest(BaseModel):
     part_name: str = "unnamed"
     drawing_ref: str = ""
@@ -97,6 +108,7 @@ class RequirementsManifest(BaseModel):
     notes: list[str] = Field(default_factory=list)
     questions: list[Question] = Field(default_factory=list)
     extraction_notes: list[str] = Field(default_factory=list)
+    review: SkipJsonSchema[Optional[Review]] = None  # written by SwissNC's confirm step; no model is asked for it
 
     def turned_profile(self) -> list[tuple[float, float]]:
         """Best-effort (z, r) polyline of the intended outer profile from Z0 to the last turned feature.
@@ -235,6 +247,7 @@ class JobStage(str, Enum):
     ingest = "ingest"
     requirements = "requirements"
     clarify = "clarify"
+    confirm = "confirm"
     plan = "plan"
     post = "post"
     verify = "verify"
@@ -245,7 +258,7 @@ class JobStage(str, Enum):
 
 
 class PipelineEvent(BaseModel):
-    type: Literal["stage", "log", "question", "artifact", "done", "error", "llm"]
+    type: Literal["stage", "log", "question", "confirm", "artifact", "done", "error", "llm"]
     stage: Optional[JobStage] = None
     message: str = ""
     data: dict = Field(default_factory=dict)
@@ -265,4 +278,5 @@ class JobResult(BaseModel):
     ai_required: bool = False
     machine_snapshot: Optional[dict] = None
     approval: Optional[dict] = None
+    confirmation: Optional[dict] = None  # who confirmed which values, and what they changed
     error: Optional[str] = None

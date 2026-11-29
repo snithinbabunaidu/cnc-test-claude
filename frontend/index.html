@@ -156,6 +156,32 @@
         </div>
       </section>
 
+      <section id="confirm-card" class="card" hidden>
+        <h3>Check each value against the drawing</h3>
+        <p class="hint">A program read these values. Confirm each one, or correct it and confirm. Anything left open ends in a Question. Enter confirms a row and moves on.</p>
+        <div id="confirm-warning-box" class="banner banner-warn" hidden><strong>Look at these first</strong><ul id="confirm-warnings"></ul></div>
+        <div id="confirm-layout" class="confirm-layout">
+          <div id="confirm-drawing" class="confirm-drawing">
+            <div class="toolbar">
+              <div class="segmented" id="confirm-pages"></div>
+              <button type="button" id="confirm-zoom">Zoom in</button>
+              <span class="hint" id="confirm-mark-note" role="status"></span>
+            </div>
+            <div class="confirm-view" id="confirm-view">
+              <div class="confirm-sheet" id="confirm-sheet"><img id="confirm-image" alt="Drawing page"><div id="confirm-marks"></div></div>
+            </div>
+          </div>
+          <div class="confirm-side">
+            <div id="confirm-items" class="confirm-items"></div>
+            <p id="confirm-progress" class="hint" role="status"></p>
+            <label class="review-item"><input type="checkbox" id="confirm-complete"> Nothing on the drawing is missing from this list.</label>
+            <label class="field"><span>Your name</span><input id="confirm-name" maxlength="120" placeholder="Who checked these values"></label>
+            <div class="actions"><button type="button" id="confirm-submit" class="primary">Continue</button><button type="button" id="confirm-skip">Skip: end in a Question</button></div>
+            <div id="confirm-error" class="error-text" role="alert" hidden></div>
+          </div>
+        </div>
+      </section>
+
       <section id="error-card" class="card error-card" hidden>
         <h3>Job failed</h3>
         <pre id="error-text"></pre>
@@ -240,6 +266,7 @@
   </main>
 
   <script src="studio.js"></script>
+  <script src="confirm.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

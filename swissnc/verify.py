@@ -15,6 +15,7 @@ import yaml
 
 from . import __version__
 from .checks import core as C
+from .checks.confirmation import check_confirmed
 from .checks.geometry import check_geometry
 from .checks.limits import check_cutting_limits
 from .checks.state import check_allowed_codes, check_machine_state, check_number_format
@@ -29,10 +30,13 @@ from .sim.turning2d import Stock, ToolEnvelope, TurningSimulator
 MACHINES_DIR = ROOT / "machines"
 VERDICT_LABELS = {"GO": "GO for a supervised first part", "NO_GO": "NO-GO", "QUESTION": "QUESTION"}
 NOT_COVERED = (
-    "Drawing dimensions are not independently confirmed.",
     "No 3D machine collision model and no second-path (sub-spindle) simulation.",
     "The simulation has not been certified against the real machine.",
 )
+# what a verdict can say about the drawing's dimensions; see dimension_note
+UNCONFIRMED = "Drawing dimensions are not independently confirmed."
+TEXT_ONLY = ("Drawing numbers were compared with the PDF's text only; a number taken from the wrong place "
+             "can still pass.")
 
 
 def load_machine(machine_id: str) -> dict:
@@ -139,6 +143,7 @@ def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_
                               findings=gaps, assumptions=["Linear rapid interpolation; 2D tool/holder contact model; no HEAD2 or workholding body collision checks."]))
     if manifest:
         checks.append(check_geometry(manifest))
+        checks.append(check_confirmed(manifest))
     checks.append(check_machine_confirmed(machine, material))
     target = None
     if manifest:
@@ -151,7 +156,7 @@ def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_
         manifest_sha256=sha256_text(manifest.model_dump_json()) if manifest else "",
         machine_id=machine_id, checks=checks, software_version=__version__,
         backplot_svg=backplot_svg(sim, target, title=title or f"{machine_id} backplot"),
-        machine_sha256=machine_hash, setup_id=setup_id, not_covered=list(NOT_COVERED),
+        machine_sha256=machine_hash, setup_id=setup_id,
         simulation=playback_data(sim, tools, target) if include_playback else None,
     )
     prof = rep.by_id("profile")
@@ -181,9 +186,20 @@ def check_machine_confirmed(machine: dict, material: dict | None) -> CheckResult
 
 
 def finalize(rep: VerificationReport) -> None:
-    """Set the release status and the verdict from the checks. Call again after adding checks."""
+    """Set the release status, the verdict and its limits from the checks. Call again after adding checks."""
     rep.release, rep.release_reasons = decide_release(rep.checks)
     rep.verdict, rep.verdict_reasons = decide_verdict(rep.checks)
+    rep.not_covered = [dimension_note(rep.checks), *NOT_COVERED]
+
+
+def dimension_note(checks: list[CheckResult]) -> str:
+    """What the verdict still takes on trust about the drawing's dimensions."""
+    confirmed = any(c.id == "dimensions_confirmed" and c.status == Status.PASS for c in checks)
+    text = any(c.id == "drawing_text" for c in checks)
+    if confirmed:
+        return ("Dimensions rest on one person" + (" and the PDF's text" if text else "")
+                + "; nothing else has read the drawing independently.")
+    return TEXT_ONLY if text else UNCONFIRMED
 
 
 def decide_verdict(checks: list[CheckResult]) -> tuple[str, list[str]]:

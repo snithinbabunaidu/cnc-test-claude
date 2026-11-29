@@ -16,6 +16,7 @@ from pathlib import Path
 from .generate import generate
 from .misreads import format_measurement, measure
 from .score import format_report, score_run
+from .screen import format_screen, measure_screen
 
 READER_NOTES = ("Datum A is the front face of the part: it is Z0, and +Z runs from datum A into the part. "
                 "X values are diameters. Dimensions in parentheses are for reference only.")
@@ -80,9 +81,15 @@ def main(argv: list[str] | None = None) -> None:
     m.add_argument("--count", type=int, default=500)
     m.add_argument("--seed", type=int, default=1)
     m.add_argument("--json", type=Path, help="also write the full report here")
+    c = commands.add_parser("screen", help="count what a person checks on the confirm screen and what it marks")
+    c.add_argument("--count", type=int, default=500)
+    c.add_argument("--seed", type=int, default=1)
     args = parser.parse_args(argv)
 
-    if args.command == "misreads":
+    if args.command == "screen":
+        with tempfile.TemporaryDirectory() as workdir:
+            print(format_screen(measure_screen(args.count, args.seed, Path(workdir))))
+    elif args.command == "misreads":
         with tempfile.TemporaryDirectory() as workdir:
             report = measure(args.count, args.seed, Path(workdir))
         print(format_measurement(report))

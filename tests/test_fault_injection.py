@@ -12,7 +12,7 @@ import pytest
 from swissnc.planner_default import default_plan
 from swissnc.post.fanuc18itb import post_process
 from swissnc.requirements import inches
-from swissnc.schemas import RequirementsManifest, Status
+from swissnc.schemas import RequirementsManifest, Source, Status
 from swissnc.verify import load_machine, verify_program
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -161,7 +161,7 @@ def test_freshly_generated_program_is_go_on_a_verified_machine(verified_machine)
     assert report.verdict == "GO", report.verdict_reasons
 
 
-# --------------------------------------------------------------------------- known gaps
+# --------------------------------------------------------------------------- misread drawings
 def _shrink_diameter(features):
     features["F2"].diameter.value = 0.220
 
@@ -170,12 +170,32 @@ def _move_shoulder(features):
     features["F2"].z_end.value = features["F3"].z_start.value = 1.100
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="with no drawing to compare against, a consistent misread passes (see test_drawing_checks.py)")
-@pytest.mark.parametrize("misread", [_shrink_diameter, _move_shoulder], ids=["diameter", "shoulder"])
-def test_misread_drawing_is_not_approved(verified_machine, misread):
+MISREADS = pytest.mark.parametrize("misread", [_shrink_diameter, _move_shoulder], ids=["diameter", "shoulder"])
+
+
+def judge_misread(machine, misread, source):
+    """The verdict on a program built from, and matching, requirements with one wrong number."""
     manifest = load_manifest()
+    for feature in manifest.features:
+        for dim in (feature.z_start, feature.z_end, feature.diameter):
+            if dim is not None:
+                dim.source = source
     misread({f.id: f for f in manifest.features})
-    setup = verified_machine["setups"]["default"]
-    nc, _ = post_process(default_plan(manifest, verified_machine, setup), verified_machine, setup)
-    assert verify(nc, verified_machine, manifest).verdict != "GO"
+    setup = machine["setups"]["default"]
+    nc, _ = post_process(default_plan(manifest, machine, setup), machine, setup)
+    return verify(nc, machine, manifest)
+
+
+@MISREADS
+def test_a_program_read_misread_is_not_approved(verified_machine, misread):
+    report = judge_misread(verified_machine, misread, Source.drawing)
+    assert report.by_id("profile").status == Status.PASS  # nothing but the confirmation stands in the way
+    assert report.verdict == "QUESTION", report.verdict_reasons
+
+
+# --------------------------------------------------------------------------- known gaps
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="a person who confirms a wrong number is believed until a second reader exists (C3)")
+@MISREADS
+def test_a_misread_a_person_confirms_is_not_approved(verified_machine, misread):
+    assert judge_misread(verified_machine, misread, Source.user).verdict != "GO"
