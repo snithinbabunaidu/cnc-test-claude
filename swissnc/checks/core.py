@@ -38,6 +38,9 @@ def check_dialect(res: InterpretResult, machine: dict) -> CheckResult:
     findings = []
     for m in res.unsupported:
         findings.append(_f(m, m.note or "unsupported"))
+    uncertain = [m for m in res.motions if m.kind == "uncertain"]
+    for m in uncertain:
+        findings.append(_f(m, m.note or "behaviour not confirmed"))
     for m in res.motions:
         if m.kind == "note" and m.note and m.note.startswith("WARNING"):
             findings.append(_f(m, m.note, "warning"))
@@ -50,9 +53,14 @@ def check_dialect(res: InterpretResult, machine: dict) -> CheckResult:
             for g in m.block.g_codes():
                 if g not in allowed:
                     findings.append(_f(m, f"G{g:g} not in machine profile allowed list", "warning"))
-    st = Status.UNSUPPORTED if any(f.severity == "error" for f in findings) else Status.PASS
+    if res.unsupported:
+        st = Status.UNSUPPORTED
+    elif uncertain:
+        st = Status.UNKNOWN
+    else:
+        st = Status.PASS
     return CheckResult(id="dialect", title="Controller dialect coverage", status=st,
-                       summary=("all codes modeled" if st == Status.PASS else f"{len(findings)} unmodeled code(s); execution not fully understood"),
+                       summary=("all codes modeled" if st == Status.PASS else f"{len(findings)} code(s) not fully understood"),
                        findings=findings,
                        assumptions=[f"G-code system: {machine.get('g_code_system', 'A (assumed)')}"])
 
@@ -97,7 +105,7 @@ def check_rapid_collisions(sim: SimResult) -> CheckResult:
                        findings=findings,
                        assumptions=["straight-line interpolation of rapids (non-linear rapid also checked when profile sets rapid_mode)",
                                     f"contact tolerance {sim.tolerance} in",
-                                    "tool envelopes from the setup record; stock as an ideal cylinder of nominal diameter"])
+                                    "tool envelopes from the setup record; stock as an ideal cylinder at its largest allowed diameter"])
 
 
 def check_unknown_positions(res: InterpretResult) -> CheckResult:
@@ -217,7 +225,7 @@ def check_guide_bushing_support(res: InterpretResult, sim: SimResult, machine: d
 
 # ----------------------------------------------------------------------------- geometry vs requirements
 def check_profile(sim: SimResult, manifest: RequirementsManifest | None, default_tol: float = 0.001,
-                  corner_exclusion: float = 0.010, unfulfilled: set[str] | None = None) -> CheckResult:
+                  nose_radius: float = 0.008, unfulfilled: set[str] | None = None) -> CheckResult:
     """unfulfilled: feature ids the plan declared it will not make; their z ranges are reported,
     not judged, and the target profile is rebuilt without them (material held at the neighbour)."""
     unfulfilled = set(unfulfilled or ())
@@ -246,13 +254,34 @@ def check_profile(sim: SimResult, manifest: RequirementsManifest | None, default
         if f.diameter and f.z_start and f.z_end:
             t = max(f.diameter.plus, f.diameter.minus) / 2.0 or default_tol
             tol_at.append((f.z_start.value, f.z_end.value, t, f.id))
-    # Inside corners carry a fillet equal to the finishing nose radius. Samples within that
-    # zone of a step in the target profile are excluded from the tolerance test and reported
-    # separately, unless a feature explicitly asks for a sharper corner (radius Dim on the feature).
-    corner_zone = corner_exclusion
-    steps = [target[k][0] for k in range(len(target) - 1)
+    def wall_tolerance(za: float) -> float:
+        found = default_tol
+        for f in manifest.features:
+            for dz in (f.z_start, f.z_end):
+                if dz is not None and abs(dz.value - za) < 1e-9 and (dz.plus or dz.minus):
+                    found = max(dz.plus, dz.minus)
+        return found
+
+    # Walls of the target profile, with the side of the wall that has the smaller diameter (-1: before
+    # it along Z, +1: after it). A turning nose of radius rn leaves a fillet in that inside corner.
+    walls = [(target[k][0], -1 if target[k + 1][1] > target[k][1] else 1) for k in range(len(target) - 1)
              if abs(target[k][0] - target[k + 1][0]) < 1e-9 and abs(target[k][1] - target[k + 1][1]) > 1e-9]
-    steps = [zs for zs in steps if not any(min(z0, z1) - 1e-9 <= zs <= max(z0, z1) + 1e-9 for z0, z1, _ in skipped_ranges)]
+    walls = [(zs, side) for zs, side in walls
+             if not any(min(z0, z1) - 1e-9 <= zs <= max(z0, z1) + 1e-9 for z0, z1, _ in skipped_ranges)]
+
+    def fillet_allowance(z: float) -> float:
+        """Radial excess the nose radius unavoidably leaves at z, allowing the wall to sit anywhere
+        within its position tolerance. Anything above this is uncut material."""
+        most = 0.0
+        for zs, side in walls:
+            distance = (z - zs) * side  # into the smaller-diameter side
+            if distance < 0:
+                continue
+            distance = max(0.0, distance - wall_tolerance(zs))
+            if distance < nose_radius:
+                most = max(most, nose_radius - math.sqrt(nose_radius ** 2 - (nose_radius - distance) ** 2))
+        return most
+
     corner_notes = 0
     worst = 0.0
     reported = set()
@@ -262,12 +291,12 @@ def check_profile(sim: SimResult, manifest: RequirementsManifest | None, default
             if min(z0, z1) - 1e-9 <= d.z <= max(z0, z1) + 1e-9:
                 tol, fid = t, i
                 break
-        near_step = any(abs(d.z - zs) <= corner_zone for zs in steps)
-        if near_step and d.dev > 0:  # excess material right at an inside corner = the fillet
+        if any(abs(d.z - zs) <= 0.0015 for zs, _ in walls):
+            continue  # the wall itself: judged by the shoulder-location test below, not by diameter
+        allowance = fillet_allowance(d.z) if d.dev > 0 else 0.0
+        if allowance > 0 and d.dev <= allowance + tol:
             corner_notes += 1
             continue
-        if any(abs(d.z - zs) <= 0.0015 for zs in steps):
-            continue  # the wall itself: judged by the shoulder-location test below, not by diameter
         worst = max(worst, abs(d.dev))
         if abs(d.dev) > tol and fid not in reported:
             reported.add(fid)
@@ -282,7 +311,7 @@ def check_profile(sim: SimResult, manifest: RequirementsManifest | None, default
             continue
         lo, hi = min(ra, rb), max(ra, rb)
         # probe above the inside-corner fillet where the wall is actually flat; tiny steps are all blend
-        rn_zone = corner_exclusion * 0.8
+        rn_zone = nose_radius
         blend_only = (hi - lo) < rn_zone + 0.001
         mid = (lo + hi) / 2.0 if blend_only else min(hi - 0.0005, lo + rn_zone + 0.0005)
         found = None
@@ -294,11 +323,7 @@ def check_profile(sim: SimResult, manifest: RequirementsManifest | None, default
             if (r - mid) * (r_next - mid) <= 0 and lo - 0.002 <= r <= hi + 0.002:
                 found = z + 0.020 / n * abs(r - mid) / max(abs(r_next - r), 1e-9)
                 break
-        ztol = default_tol
-        for f in manifest.features:
-            for dz in (f.z_start, f.z_end):
-                if dz is not None and abs(dz.value - za) < 1e-9 and (dz.plus or dz.minus):
-                    ztol = max(dz.plus, dz.minus)
+        ztol = wall_tolerance(za)
         if found is None:
             findings.append(Finding(block=None, message=f"shoulder at Z{za:.3f} (dia {2 * lo:.4f} to {2 * hi:.4f}) not found in the simulated surface within +/-0.010",
                                     data={"z": za}))
@@ -312,14 +337,14 @@ def check_profile(sim: SimResult, manifest: RequirementsManifest | None, default
     st = Status.FAIL if any(f.severity == "error" for f in findings) else (Status.WARN if findings else Status.PASS)
     if corner_notes:
         findings.append(Finding(block=None, severity="info",
-                                message=(f"inside corners carry a fillet of about the nose radius ({corner_zone:.3f} in zone excluded); "
+                                message=(f"inside corners keep the fillet of the {nose_radius:.3f} in nose radius; "
                                          "if the drawing requires sharper inside corners a different tool is needed")))
     return CheckResult(id="profile", title="Finished profile versus requirements", status=st,
                        summary=f"max radial deviation {worst:.4f} in" + (f"; {len(findings) - (1 if corner_notes else 0)} feature(s) out of tolerance" if st == Status.FAIL else ""),
                        findings=findings,
                        assumptions=["ideal tool geometry from setup; no deflection, wear or offset error",
                                     "nose radius modeled in the swept insert (G40 imaginary tip convention)",
-                                    f"inside-corner exclusion zone {corner_zone:.3f} in"])
+                                    f"only the fillet of the {nose_radius:.3f} in nose radius is allowed as excess at inside corners"])
 
 
 _TURNED = {"od_cylinder", "neck", "flange", "taper", "chamfer"}
@@ -336,9 +361,10 @@ def _feature_realized(sim: SimResult, f, tol_default: float = 0.001) -> bool:
     devs = compare_profile(sim, target, step=0.002)
     if not devs:
         return False
-    # ignore the two end samples where the neighbouring feature's wall dominates
-    inner = devs[1:-1] if len(devs) > 3 else devs
-    return all(abs(d.dev) <= tol + 1e-9 for d in inner)
+    # Use the same explicitly reported nose-corner exclusion as check_profile.
+    # A feature too short to have measurable interior does not count as covered.
+    inner = [d for d in devs if f.z_start.value + .010 < d.z < f.z_end.value - .010]
+    return bool(inner) and all(abs(d.dev) <= tol + 1e-9 for d in inner)
 
 
 def check_feature_coverage(manifest: RequirementsManifest | None, covered_ids: set[str] | None, sim: SimResult | None = None,
@@ -379,14 +405,16 @@ def check_requirements_quality(manifest: RequirementsManifest | None) -> CheckRe
         return CheckResult(id="requirements", title="Requirements completeness", status=Status.UNKNOWN, summary="no manifest")
     findings = []
     for f in manifest.features:
-        for name in ("z_start", "z_end", "diameter", "length", "depth"):
+        if f.kind == 'face' and f.z_start is None and f.z_end is None:
+            findings.append(Finding(block=None, message=f"{f.id}: face axial position is missing; provide z_start or z_end from the drawing", severity="error"))
+        for name in ("z_start", "z_end", "diameter", "diameter_end", "length", "depth", "radius"):
             d = getattr(f, name, None)
             if d is not None and d.source == "assumed":
-                findings.append(Finding(block=None, message=f"{f.id}.{name} = {d.value} is ASSUMED ({d.note or 'no note'})", severity="warning"))
+                findings.append(Finding(block=None, message=f"{f.id}.{name} = {d.value} is ASSUMED ({d.note or 'no note'})", severity="error"))
             if d is not None and d.confidence < 0.7:
-                findings.append(Finding(block=None, message=f"{f.id}.{name} = {d.value} low confidence {d.confidence:.2f}", severity="warning"))
+                findings.append(Finding(block=None, message=f"{f.id}.{name} = {d.value} low confidence {d.confidence:.2f}", severity="error"))
         for q in f.open_questions:
-            findings.append(Finding(block=None, message=f"{f.id}: open question: {q}", severity="warning"))
+            findings.append(Finding(block=None, message=f"{f.id}: open question: {q}", severity="error"))
     for q in manifest.questions:
         if q.blocking:
             findings.append(Finding(block=None, message=f"unanswered blocking question {q.id}: {q.text}", severity="error"))

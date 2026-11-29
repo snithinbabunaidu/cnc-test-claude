@@ -276,13 +276,19 @@ class Fanuc18iTBPost:
                 self.comment(f"rough {len(levels)} passes of {op.doc_radial:.4f} radial, allowance x{allow_x:.4f} z{allow_z:.4f}")
                 self.rapid(x=clear_x, z=z_air, comment="approach clearance in front of face")
                 n_samp = max(50, int((z_end - z_air) / 0.002))
+                # A pass stops short of a step and leaves that material for later. Stop only that far below
+                # the level that the finish pass still stays within the setup's depth limit. Roughing further
+                # than needed would thin the bar that goes back into the guide bushing.
+                spare = (float(c.setup.get("max_radial_doc", 0.040)) - float(op.doc_radial) - allow_x / 2.0
+                         - float(c.setup.get("stock_tolerance", 0.0)) / 2.0 - 0.0002)
+                step_margin = min(rn, max(spare, 0.0))
                 for k, lv in enumerate(levels, start=1):
                     # cut along +Z while the allowance profile (plus nose) stays below this level
                     z_stop = z_end
                     for j in range(n_samp + 1):
                         zq = z_air + (z_end - z_air) * j / n_samp
                         rq = profile_r(prof, zq - allow_z) if zq - allow_z >= prof[0][0] else None
-                        if rq is not None and rq + allow_x / 2.0 + rn >= lv - 1e-9:
+                        if rq is not None and rq + allow_x / 2.0 + step_margin >= lv - 1e-9:
                             z_stop = zq - rn
                             break
                     if z_stop <= z_air + 1e-6:
@@ -309,6 +315,24 @@ class Fanuc18iTBPost:
 
 
 def post_process(plan: OperationPlan, machine: dict, setup: dict, program_number: int = 3300) -> tuple[str, dict[str, list[str]]]:
+    if len(plan.operations) > 100:
+        raise ValueError('Plan exceeds 100 operations')
+    max_z = float(setup.get('modeled_bar_length', 8))
+    for op in plan.operations:
+        if len(op.profile) > 2000:
+            raise ValueError(f'{op.id}: profile exceeds 2000 points')
+        if any(p.z < 0 or p.z > max_z or p.x_dia < 0 or p.x_dia > machine.get('max_bar_diameter', 1.26) for p in op.profile):
+            raise ValueError(f'{op.id}: profile is outside the modeled stock envelope')
+        if op.doc_radial is not None and not .001 <= op.doc_radial <= float(setup.get('max_radial_doc', .04)):
+            raise ValueError(f'{op.id}: roughing depth must be within the configured .001 inch to maximum depth range')
+        if op.feed_ipr is not None and not 0 < op.feed_ipr <= .02:
+            raise ValueError(f'{op.id}: feed is outside the supported turning range')
+        if op.max_rpm is not None and not 0 < op.max_rpm <= machine.get('spindle_max_rpm', 7000):
+            raise ValueError(f'{op.id}: spindle clamp exceeds the machine profile')
+        if op.rpm is not None and not 0 < op.rpm <= machine.get('spindle_max_rpm', 7000):
+            raise ValueError(f'{op.id}: spindle RPM exceeds the machine profile')
+        if op.sfm is not None and not 0 < op.sfm <= 2000:
+            raise ValueError(f'{op.id}: surface speed is outside the supported range')
     ctx = PostContext(machine=machine, setup=setup, program_number=program_number,
                       stock_diameter=float(setup.get("stock_diameter", 0.375)),
                       stock_front_z=-abs(float(plan.stock_protrusion_front or 0.03)))

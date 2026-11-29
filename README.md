@@ -1,5 +1,22 @@
 # swissnc: drawing to verified FANUC program for a Star SV-32JII Swiss lathe
 
+## Windows evaluation 0.2
+
+The current desktop workflow uses **local Ollama vision models**, independent drawing/NC review,
+deterministic posting and checks, interactive 3D playback of the 2D turning stock, and hash-bound human
+review before NC export. Run `python run_desktop.py` or use the portable `SwissNC-Evaluation.exe`.
+See [Windows quickstart](docs/WINDOWS_QUICKSTART.md) for setup, build instructions and exact limitations.
+Model weights and Ollama are a separate first-time installation; manual mode works without them.
+
+The older architecture notes below describe the original cloud prototype. The Windows UI now uses
+saved local-model settings, and required AI errors/missing reviews block review approval.
+This build does not include a full-machine 3D collision engine or production qualification.
+
+Every run ends in a verdict: **Go** (for a supervised first part), **No-go** or **Question**. The
+shipped machine profile is unverified, so no program gets a Go until the shop confirms it; see
+[the verification model](docs/VERIFICATION_MODEL.md). A previously built `.exe` does not include
+this until it is rebuilt.
+
 A web tool where a machinist drops an engineering drawing, answers a few concrete
 questions, and gets back a FANUC 18i-TB program **plus the evidence** that the program
 does what the drawing asks, within a stated model of the machine. It also audits an

@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>swissnc</title>
+  <title>SwissNC Studio</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <aside class="sidebar">
     <header class="brand">
-      <div class="brand-title">swissnc</div>
-      <div class="brand-sub">drawing to FANUC NC, verified</div>
+      <div class="brand-title">SwissNC <span class="hint">Studio</span></div>
+      <div class="brand-sub">Local programming &amp; simulation · Evaluation 0.2</div>
       <button id="theme-toggle" class="icon-btn" title="Toggle theme" type="button">&#9681;</button>
     </header>
 
@@ -21,15 +21,31 @@
     </section>
 
     <div id="nokey-banner" class="banner banner-warn" hidden>
-      <strong>No model key:</strong> drawing reading and the critic are off. Type the requirements below; planning, postprocessing and verification are deterministic and run locally.
+      <strong>Manual mode:</strong> load the demo or type requirements. To read a drawing automatically, enable Local AI below.
     </div>
+
+    <details id="ai-setup" class="manual-panel" open>
+      <summary>1 · Local AI setup</summary>
+      <div class="manual-body">
+        <p class="hint">Runs on this computer. First install <a href="https://ollama.com/download/windows" target="_blank" rel="noreferrer">Ollama for Windows</a>, then download a vision model. The model is a separate, multi-GB download.</p>
+        <label class="field"><span>Mode</span><select id="ai-provider"><option value="manual">Manual requirements / demo</option><option value="ollama">Local AI (Ollama)</option></select></label>
+        <label class="field"><span>Vision model</span><input id="ai-model" value="qwen3-vl:8b-instruct" list="local-models"><datalist id="local-models"><option value="qwen3-vl:2b-instruct"><option value="qwen3-vl:4b-instruct"><option value="qwen3-vl:8b-instruct"></datalist></label>
+        <label class="field"><span>Review model (optional)</span><input id="ai-reviewer" placeholder="Same model, separate review call" list="local-models"></label>
+        <label class="field"><span>Operation planning</span><select id="ai-planner"><option value="deterministic">Deterministic turning rules</option><option value="model">AI planner (experimental)</option></select></label>
+        <div class="actions"><button type="button" id="ai-check">Check connection</button><button type="button" id="ai-download">Download model</button><button type="button" id="ai-save" class="primary">Save setup</button></div>
+        <p id="ai-status" class="hint" role="status">Manual mode works without downloading a model.</p>
+        <progress id="ai-progress" max="100" value="0" hidden></progress>
+      </div>
+    </details>
+
+    <a href="/api/help" target="_blank" rel="noopener">First drawing checklist &amp; help</a>
 
     <form id="job-form" class="job-form">
       <div id="dropzone" class="dropzone" tabindex="0">
-        <input type="file" id="file-input" multiple accept=".pdf,.png,.jpg,.jpeg,.step,.stp,.nc,.txt,.json" hidden>
+        <input type="file" id="file-input" multiple accept=".pdf,.png,.jpg,.jpeg,.nc,.txt,.json" hidden>
         <div class="dropzone-text">
           <strong>Drop files here</strong> or <span class="link">browse</span>
-          <div class="hint">pdf, png, jpg, step, nc, txt, json manifest (max 50 MB each)</div>
+          <div class="hint">Drawing PDF/PNG/JPG · optional reference NC · requirements JSON (50 MB/file)</div>
         </div>
       </div>
       <ul id="file-list" class="file-list"></ul>
@@ -55,7 +71,7 @@
         </summary>
         <div class="manual-body">
           <div class="manual-toolbar">
-            <button type="button" id="manual-load-example" title="Fill the form with the example pin from examples/o3201_manifest.json">Load example</button>
+            <button type="button" id="manual-load-example" title="Load a supported stepped turning example">Load simple demo</button>
             <button type="button" id="manual-clear">Clear</button>
             <span class="hint" id="manual-status"></span>
           </div>
@@ -96,6 +112,8 @@
         <span>Machine</span>
         <select id="machine-select"></select>
       </label>
+      <label class="field"><span>Tool setup</span><select id="setup-select"><option value="default">Default OD turning setup</option></select></label>
+      <details class="manual-panel"><summary>Machine &amp; setup assumptions</summary><pre id="machine-details" class="setup-details"></pre></details>
 
       <button type="submit" id="submit-btn" class="primary">Start job</button>
       <div id="form-error" class="error-text" hidden></div>
@@ -109,8 +127,11 @@
 
   <main class="main">
     <div id="empty-state" class="empty-state">
-      <h2>No job selected</h2>
-      <p>Upload a drawing on the left to generate a program, or pick a previous job from the history.</p>
+      <div class="eyebrow">STAR SV-32JII / FANUC 18i-TB</div>
+      <h2>From drawing to a reviewable program.</h2>
+      <p>Read a drawing locally, generate HEAD1 turning code, then inspect the simulated result before approving an evaluation export.</p>
+      <div class="welcome-steps"><div><b>01 · Prepare</b><p>Choose Local AI for drawings, or load the simple demo without a model.</p></div><div><b>02 · Check</b><p>Review requirements, automated findings, and simulated material removal.</p></div><div><b>03 · Review</b><p>Record your review and export the exact NC plus its evidence.</p></div></div>
+      <p class="scope-note">This build verifies a 2D turning model and displays its revolved 3D stock. Full-machine collisions, HEAD2, pick-off and cut-off are outside its scope. Machine configuration is not yet shop-calibrated.</p>
     </div>
 
     <div id="job-view" hidden>
@@ -138,6 +159,7 @@
       <section id="error-card" class="card error-card" hidden>
         <h3>Job failed</h3>
         <pre id="error-text"></pre>
+        <a id="error-bundle" class="btn">Download diagnostic bundle</a>
       </section>
 
       <section id="result-panel" class="card result-panel" hidden>
@@ -146,17 +168,27 @@
           <div class="result-summary" id="result-summary"></div>
         </div>
         <div class="tabs" id="result-tabs">
-          <button type="button" data-tab="nc" class="active">NC program</button>
+          <button type="button" data-tab="simulation" class="active">3D simulation</button>
+          <button type="button" data-tab="nc">NC program</button>
           <button type="button" data-tab="verification">Verification</button>
           <button type="button" data-tab="backplot">Backplot</button>
           <button type="button" data-tab="requirements">Requirements</button>
           <button type="button" data-tab="plan">Plan</button>
+          <button type="button" data-tab="review">Review &amp; export</button>
         </div>
 
-        <div class="tab-panel" data-tab="nc">
+        <div class="tab-panel" data-tab="simulation">
+          <p id="sim-scope" class="scope-note"></p>
+          <canvas id="sim-canvas" aria-label="Interactive 3D turning stock playback" tabindex="0"></canvas>
+          <div class="sim-controls"><button id="sim-start" type="button">Start</button><button id="sim-prev" type="button">Previous</button><button id="sim-play" type="button">Play</button><button id="sim-next" type="button">Next</button><button id="sim-end" type="button">End</button><button id="sim-contact" type="button">Next collision</button><button id="sim-reset" type="button">Reset view</button><select id="sim-speed" aria-label="Playback speed"><option value="2">2 blocks/sec</option><option value="10" selected>10 blocks/sec</option><option value="30">30 blocks/sec</option></select></div>
+          <input type="range" id="sim-slider" min="0" max="0" value="0" aria-label="Simulation block">
+          <p id="sim-position" class="mono"></p><pre id="sim-code" class="code sim-code"></pre>
+          <p class="hint">Drag to rotate · scroll to zoom · playback advances by NC motion, not elapsed machining time. Blue: stock · gold: insert · grey: holder · red: detected contact · teal: target profile.</p>
+        </div>
+        <div class="tab-panel" data-tab="nc" hidden>
           <div class="toolbar">
             <button type="button" id="copy-nc">Copy</button>
-            <button type="button" id="download-nc">Download .nc</button>
+            <button type="button" id="download-nc">Download reviewed .nc</button>
             <span class="hint" id="nc-info"></span>
           </div>
           <pre id="nc-text" class="code"></pre>
@@ -188,10 +220,26 @@
             <tbody></tbody>
           </table>
         </div>
+        <div class="tab-panel" data-tab="review" hidden>
+          <h3>Original inputs</h3><div id="drawing-links" class="actions"></div>
+          <h3>Independent AI findings</h3><div id="ai-findings"></div>
+          <h3>Reference program comparison</h3><div id="reference-report"></div>
+          <h3>Human review</h3>
+          <details class="manual-panel"><summary>Saved machine and setup for this job</summary><pre id="review-setup" class="setup-details"></pre></details>
+          <p class="scope-note">Approval records an engineering review of this HEAD1 draft. It does not qualify the machine profile or authorize unattended production.</p>
+          <label class="review-item"><input type="checkbox" value="drawing" class="review-ack"> I checked the extracted dimensions, tolerances and features against the drawing.</label>
+          <label class="review-item"><input type="checkbox" value="simulation" class="review-ack"> I inspected playback, the geometry checks, and all findings.</label>
+          <label class="review-item"><input type="checkbox" value="setup" class="review-ack"> I reviewed the saved machine, stock and tool assumptions.</label>
+          <label class="review-item"><input type="checkbox" value="evaluation_only" class="review-ack"> I understand this is an evaluation draft requiring shop setup confirmation and controlled prove-out.</label>
+          <label class="field"><span>Reviewer name</span><input id="reviewer-name" maxlength="120" placeholder="Your name"></label>
+          <div class="actions"><button type="button" id="approve-job" class="primary">Record review approval</button><a id="bundle-link" class="button-link" href="#">Download diagnostic bundle</a></div>
+          <p id="approval-status" class="hint" role="status"></p><p class="hint">The diagnostic ZIP includes original inputs and draft NC even when checks fail. It is for investigation, not a production release.</p>
+        </div>
       </section>
     </div>
   </main>
 
+  <script src="studio.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -111,6 +111,7 @@ class MoveResult:
     first_contact: tuple[float, float] | None = None  # (z, r) of programmed point at first contact
     notes: list[str] = field(default_factory=list)
     stock_after: Polygon | None = None
+    cut: object = None  # (Multi)Polygon of material the cutting edge removed on this move
 
 
 @dataclass
@@ -233,6 +234,9 @@ class TurningSimulator:
                                 res.collision_depth = max(res.collision_depth, depth)
                     else:
                         before = stock.area
+                        removed = stock.intersection(swept)
+                        if not removed.is_empty:
+                            res.cut = removed if res.cut is None else res.cut.union(removed)
                         stock = stock.difference(swept)
                         if isinstance(stock, MultiPolygon):
                             # material no longer connected to the bar (a facing slug, a parted piece)

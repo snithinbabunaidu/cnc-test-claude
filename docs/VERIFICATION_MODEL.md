@@ -25,6 +25,11 @@ G71 expansion assumptions (A1-A4):
 - A4 Type II (pockets) is expanded pocket by pocket with a feed descent along the pocket wall. Whether the
   control has Type II installed is a separate machine-profile fact (`g71_type2_supported`).
 - After the cycle, execution resumes after the Q block, as the control does.
+- G70 with no F between its P and Q blocks is simulated at the modal F from before the G71 and reported
+  as a question: the FANUC manual says the F in the G71 block does not apply to G70, and what this
+  control then uses is not confirmed.
+
+M98 and M99 (subprogram call and return) are not modeled and are reported UNSUPPORTED.
 
 G28: the path goes to the intermediate point then to machine reference. The verifier can only place the tool
 afterwards if the setup record gives the reference position in work coordinates (`reference_position_work_coords`),
@@ -44,6 +49,8 @@ per axis would be missed. This is listed in the report assumptions.
   the holder must not touch stock. A rapid move must touch nothing. Contact tolerance 0.0002 in.
 - Material that becomes disconnected from the bar (facing slug, parted piece) is removed from the model.
 - Arcs are chorded (24 segments).
+- The program is simulated twice: collisions and depth of cut on the largest bar the stock tolerance
+  allows, the finished profile and the playback on the nominal bar.
 - Effects not modeled: deflection, chatter, tool wear, thermal growth, offset errors, chip packing, the
   guide bushing as a body (only as a support rule), the sub-spindle, live tools.
 
@@ -52,29 +59,50 @@ per axis would be missed. This is listed in the report assumptions.
 | id | question | can be |
 | --- | --- | --- |
 | syntax | does every line tokenize | PASS/FAIL |
-| dialect | is every G and M code modeled and permitted on this control; Star-specific warnings (M08 = C-axis, T format) | PASS/UNSUPPORTED |
+| number_format | could the control read a length or feed differently (no decimal point, unless the profile confirms calculator input) | PASS/FAIL |
+| dialect | is every G and M code modeled; behaviour not confirmed on this control; Star-specific warnings (T format) | PASS/UNKNOWN/UNSUPPORTED |
+| allowed_codes | only the M codes that belong in this program section (no collet, C-axis, wait or subprogram codes in the HEAD1 machining section) | PASS/FAIL/UNKNOWN |
 | units_modes | G20/G21 before motion and matching the drawing; G18 stated | PASS/FAIL |
 | positions | is the start of every move known | PASS/UNKNOWN |
-| spindle_feed | spindle running, feed and speed present, G50 clamp with G96, plausible feed magnitudes | PASS/FAIL |
-| collision | any rapid, or any holder in any move, touching modeled stock, with first-contact coordinates | PASS/FAIL |
+| spindle_feed | spindle running, feed and speed present, clamp within the machine maximum, plausible feed magnitudes | PASS/FAIL |
+| machine_state | while cutting: spindle direction for the tool, coolant on, the tool's own wear offset applied | PASS/FAIL/UNKNOWN |
+| cutting_limits | per cutting move: feed per rev and surface speed inside the material limits, G96 clamped, G99, radial and axial depth held over 0.020 in within the setup limits | PASS/FAIL/UNKNOWN |
+| collision | any rapid, or any holder in any move, touching the largest allowed stock, with first-contact coordinates | PASS/FAIL |
 | bushing_support | is the bar inside the bushing still full diameter while cutting (policy warn/strict) | PASS/WARN/FAIL |
-| profile | simulated surface vs the manifest's turned profile, per-feature tolerance, inside-corner fillet zone excluded, shoulder locations probed above the fillet | PASS/WARN/FAIL/UNKNOWN |
+| profile | simulated surface vs the manifest's turned profile, per-feature tolerance; at inside corners only the nose-radius fillet is allowed as excess; shoulder locations probed above the fillet | PASS/WARN/FAIL/UNKNOWN |
 | coverage | every manifest feature realized (from the plan, or from the simulation for turned features) | PASS/FAIL/UNKNOWN |
 | requirements | assumed or low-confidence dimensions, open questions, unknown material condition | PASS/WARN/FAIL |
-| cutting_params | SFM/feed inside the qualified envelope for the material condition (advisory until the shop supplies data) | PASS/WARN/UNKNOWN (non-blocking) |
+| cutting_params | where the G96 clamp engages (information only) | PASS/WARN/UNKNOWN (non-blocking) |
+| machine_calibration | is the machine profile, and the material's cutting limits, marked verified | PASS/UNKNOWN |
 
-Release = PASS only if every blocking check is PASS or WARN. The critic agent's opinion is shown, never used.
+Release = PASS only if every blocking check is PASS or WARN.
 
-## Mutation tests (tests/)
+## Verdict
 
-Implemented today: units swapped G20->G21 (blocked), rapid into stock (caught with block number),
-unmodeled G92 (UNSUPPORTED blocks), the supplied O3201 program (FAIL with N0100 named).
+| Verdict | When | Approval |
+| --- | --- | --- |
+| NO-GO | any blocking check FAIL | blocked |
+| QUESTION | otherwise, anything UNKNOWN or UNSUPPORTED, including an unverified machine profile | blocked until answered |
+| GO for a supervised first part | every blocking check PASS or WARN | after human review |
 
-Planned: diameter read as radius, Z reversed, missing shoulder, changed offset/holder, stock at maximum
-diameter, NC edited after verification (hash mismatch), per-axis rapid model.
+The shipped machine profile is marked unverified, so no program gets a GO until the shop confirms it
+and the cutting limits. With AI drawing reading on, a failed or missing AI review also blocks.
 
-## What a PASS means
+Not covered by any verdict yet: independent confirmation of drawing dimensions, 3D machine collisions
+and the second path, and certification of the simulation against the real machine.
+
+## Fault tests (tests/)
+
+`test_fault_injection.py` plants known faults one at a time in a passing program, judged against a
+profile marked verified; each must not be approved. They cover wrong shape, motion into the bar,
+cutting conditions, spindle, coolant and offsets, machine codes and a missing decimal point. A misread
+drawing is listed there as an expected failure until the drawing checks exist. `test_machine_rules.py`
+covers the rules themselves. Add every newly found miss to the fault list.
+
+Planned: diameter read as radius, Z reversed, changed holder, per-axis rapid model.
+
+## What a GO means
 
 "Within this model, with these setup assumptions, this exact program text (sha256 in the report) produces the
-manifest's turned profile without any modeled contact." It is the evidence a programmer would otherwise gather
-by dry-running and single-blocking. It is not a substitute for touching off the tools and measuring the first part.
+manifest's turned profile without any modeled contact, in an allowed machine state and inside the recorded
+cutting limits." It is not a substitute for touching off the tools and measuring the first part.

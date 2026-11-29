@@ -9,7 +9,11 @@ from __future__ import annotations
 from enum import Enum
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field
+
+
+class BaseModel(PydanticBaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
 
 
 # ----------------------------------------------------------------------------- requirements
@@ -209,9 +213,17 @@ class VerificationReport(BaseModel):
     checks: list[CheckResult] = Field(default_factory=list)
     release: Status = Status.NOT_RUN
     release_reasons: list[str] = Field(default_factory=list)
+    # What the tool tells a person: NO_GO (a check failed), QUESTION (something is unknown or
+    # unconfirmed) or GO (for a supervised first part, within what is listed in not_covered).
+    verdict: Literal["GO", "NO_GO", "QUESTION"] = "QUESTION"
+    verdict_reasons: list[str] = Field(default_factory=list)
+    not_covered: list[str] = Field(default_factory=list)
     backplot_svg: Optional[str] = None
     profile_deviation_max_in: Optional[float] = None
     software_version: str = ""
+    machine_sha256: str = ""
+    setup_id: str = "default"
+    simulation: Optional[dict] = None
 
     def by_id(self, cid: str) -> Optional[CheckResult]:
         return next((c for c in self.checks if c.id == cid), None)
@@ -248,3 +260,9 @@ class JobResult(BaseModel):
     iterations: int = 0
     release: Status = Status.NOT_RUN
     summary: str = ""
+    extraction_review: Optional[dict] = None
+    reference_verification: Optional[VerificationReport] = None
+    ai_required: bool = False
+    machine_snapshot: Optional[dict] = None
+    approval: Optional[dict] = None
+    error: Optional[str] = None

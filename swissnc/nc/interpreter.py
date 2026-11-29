@@ -27,7 +27,7 @@ from .parser import Block, Program
 
 MotionKind = Literal[
     "rapid", "feed", "arc", "dwell", "tool_change", "spindle", "coolant",
-    "ref_return", "end", "unsupported", "note",
+    "ref_return", "end", "unsupported", "uncertain", "note",
 ]
 
 
@@ -64,6 +64,8 @@ class Motion:
     s_clamp_rpm: float | None = None
     spindle: str | None = None
     tool: int | None = None
+    offset: int | None = None  # wear offset in effect
+    coolant: bool | None = None
     comp: str | None = None
     arc: dict | None = None  # {"cw": bool, "center": (x_dia, z), "radius": r}
     expanded_from: str | None = None  # e.g. "G71 rough pass 3 of 9"
@@ -159,6 +161,9 @@ class Interpreter:
         ended = False
         while i < len(blocks) and not ended:
             blk = blocks[i]
+            if len(out) > 50000:
+                out.append(Motion('unsupported', blk, note='Expanded motion count exceeds the 50,000-event evaluation limit'))
+                break
             i += 1
             if blk.is_percent or (not blk.words and blk.seq is None):
                 continue
@@ -240,6 +245,9 @@ class Interpreter:
 
             # ---- M codes: semantics come from the machine profile; generic FANUC otherwise
             for m in mcodes:
+                if m in (98, 99):
+                    out.append(Motion("unsupported", blk, note=f"M{m}: subprogram calls and returns are not modeled"))
+                    continue
                 spec = self.extra_m.get(m)
                 if spec is None and not self.extra_m:
                     spec = _GENERIC_M.get(m)
@@ -341,7 +349,8 @@ class Interpreter:
             expanded_from: str | None = None, note: str | None = None) -> Motion:
         return Motion(kind, blk, start=start, end=end, feed=st.feed if kind != "rapid" else None,
                       feed_mode=st.feed_mode, css=st.css, s_value=st.s_value, s_clamp_rpm=st.s_clamp_rpm,
-                      spindle=st.spindle, tool=st.tool, comp=st.comp, expanded_from=expanded_from, note=note)
+                      spindle=st.spindle, tool=st.tool, offset=st.offset, coolant=st.coolant, comp=st.comp,
+                      expanded_from=expanded_from, note=note)
 
     def _arc(self, blk: Block, start, end, st: ModalState) -> Motion:
         cw = st.motion == "G02"
@@ -477,9 +486,9 @@ class Interpreter:
             ev.append(Motion("note", b2, note=(
                 f"G71 profile is Type II (first block has X and Z: {type2_signal}; X monotonic: {mono_x}); "
                 f"Type II support on this control: {self.g71_type2}")))
-            if self.g71_type2 is False:
+            if self.g71_type2 is not True:
                 ev.append(Motion("unsupported", b2,
-                                 note="G71 Type II profile but machine profile says Type II not installed"))
+                                 note="G71 Type II support has not been confirmed in the machine profile"))
         if not mono_z:
             ev.append(Motion("unsupported", b2, note="G71 profile not monotonic in Z; not allowed by G71"))
             return 1, ev, st
@@ -514,6 +523,8 @@ class Interpreter:
         z_end = prof[-1][1]
         z_start = cz
         n_samp = max(200, int(abs(z_end - z_start) / 0.001))
+        if n_samp > 20000 or (cr - r_min) / depth > 1000:
+            return 1, [Motion('unsupported', b2, note='G71 exceeds the evaluation limits (20 in span / 1,000 passes)')], st
         zsamp = [z_start + (z_end - z_start) * k / n_samp for k in range(n_samp + 1)]
         rsamp = [r_at(z) for z in zsamp]
 
@@ -595,6 +606,12 @@ class Interpreter:
         sub = replace(st)
         x, z = sub.x_dia, sub.z
         motion = sub.motion or "G01"
+        if not any(b.has("F") for b in pblocks):
+            # The FANUC manual says an F word in the G71 block does not apply to G70. Which feed the
+            # control then uses has not been confirmed on this machine.
+            ev.append(Motion("uncertain", blk, note=(
+                f"G70 with no feed between its P and Q blocks: simulated at the earlier modal F{sub.feed}; "
+                "confirm what this control does")))
         for b in pblocks:
             for g in b.g_codes():
                 if g in _MOTION_G:

@@ -73,6 +73,8 @@ class Job:
     summary: str = ""
     finished_at: Optional[str] = None
     events: list[dict] = field(default_factory=list)
+    options: dict = field(default_factory=dict)
+    setup_id: str = 'default'
 
     # runtime only (not persisted)
     subscribers: list[queue.Queue] = field(default_factory=list)
@@ -108,6 +110,8 @@ class Job:
                 "error": self.error,
                 "finished_at": self.finished_at,
                 "event_count": len(self.events),
+                "options": self.options,
+                "setup_id": self.setup_id,
             }
         )
         return d
@@ -147,6 +151,8 @@ class JobStore:
                     summary=d.get("summary", ""),
                     finished_at=d.get("finished_at"),
                     events=d.get("events", []),
+                    options=d.get('options', {}),
+                    setup_id=d.get('setup_id', 'default'),
                 )
                 if job.status in ACTIVE_STATUSES:
                     # The worker thread died with the previous process.
@@ -165,11 +171,12 @@ class JobStore:
         os.replace(tmp, job.dir / "job.json")
 
     # -- CRUD ---------------------------------------------------------------
-    def create(self, notes: str, machine_id: str, mode: str) -> Job:
+    def create(self, notes: str, machine_id: str, mode: str, options=None, setup_id='default') -> Job:
         job_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
         job_dir = self.root / job_id
         (job_dir / "inputs").mkdir(parents=True, exist_ok=False)
-        job = Job(id=job_id, created=_now_iso(), dir=job_dir, notes=notes, machine_id=machine_id, mode=mode)
+        job = Job(id=job_id, created=_now_iso(), dir=job_dir, notes=notes, machine_id=machine_id, mode=mode,
+                  options=options or {}, setup_id=setup_id)
         with self._lock:
             self._jobs[job_id] = job
             self._persist(job)
@@ -280,8 +287,9 @@ class JobStore:
             if result is not None:
                 job.result = result.model_dump(mode="json")
                 job.summary = result.summary
-                job.status = "done"
-                job.stage = JobStage.done.value
+                job.status = 'failed' if result.error else 'done'
+                job.error = result.error
+                job.stage = JobStage.failed.value if result.error else JobStage.done.value
             else:
                 job.error = error or "unknown error"
                 job.status = "failed"
@@ -308,6 +316,8 @@ class JobStore:
             machine_id=job.machine_id,
             mode=job.mode,
             model=os.environ.get("SWISSNC_MODEL") or None,
+            options=job.options,
+            setup_id=job.setup_id,
         )
         try:
             if os.environ.get("SWISSNC_FAKE_PIPELINE") == "1":
@@ -469,6 +479,8 @@ def fake_pipeline(inputs: JobInputs, emit, ask) -> JobResult:
         ],
         release=Status.FAIL,
         release_reasons=["profile: Chamfer start diameter deviates 0.012 in from the manifest."],
+        verdict="NO_GO",
+        verdict_reasons=["Finished profile: chamfer start diameter deviates 0.012 in from the manifest."],
         backplot_svg=SAMPLE_SVG,
         profile_deviation_max_in=0.012,
         software_version="fake",

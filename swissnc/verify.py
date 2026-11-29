@@ -8,23 +8,35 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import yaml
 
 from . import __version__
 from .checks import core as C
+from .checks.limits import check_cutting_limits
+from .checks.state import check_allowed_codes, check_machine_state, check_number_format
 from .nc.interpreter import Interpreter
 from .nc.parser import parse_program
-from .schemas import CheckResult, RequirementsManifest, Status, VerificationReport
+from .schemas import CheckResult, Finding, RequirementsManifest, Status, VerificationReport
+from .paths import ROOT
+from .sim.playback import playback_data
 from .sim.backplot import backplot_svg
 from .sim.turning2d import Stock, ToolEnvelope, TurningSimulator
 
-ROOT = Path(__file__).resolve().parent.parent
 MACHINES_DIR = ROOT / "machines"
+VERDICT_LABELS = {"GO": "GO for a supervised first part", "NO_GO": "NO-GO", "QUESTION": "QUESTION"}
+NOT_COVERED = (
+    "Drawing dimensions are not independently confirmed.",
+    "No 3D machine collision model and no second-path (sub-spindle) simulation.",
+    "The simulation has not been certified against the real machine.",
+)
 
 
 def load_machine(machine_id: str) -> dict:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", machine_id):
+        raise ValueError("Invalid machine profile ID")
     p = MACHINES_DIR / f"{machine_id}.yaml"
     if not p.exists():
         raise FileNotFoundError(f"machine profile {machine_id} not found in {MACHINES_DIR}")
@@ -52,11 +64,14 @@ def sha256_text(s: str) -> str:
 def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_id: str = "star_sv32jii_fanuc18itb",
                    setup_id: str = "default", stock_diameter: float | None = None, stock_front_z: float | None = None,
                    covered_feature_ids: set[str] | None = None, title: str = "",
-                   assume_start_at_reference: bool = False, unfulfilled: dict[str, str] | None = None) -> VerificationReport:
+                   assume_start_at_reference: bool = False, unfulfilled: dict[str, str] | None = None,
+                   include_playback: bool = False, machine_override: dict | None = None) -> VerificationReport:
     """assume_start_at_reference: for programs we generate, the wrapper leaves the axes at the
     setup's reference position, so the first move is verifiable. For foreign programs the
     start position stays UNKNOWN unless the caller asserts it."""
-    machine = load_machine(machine_id)
+    machine = machine_override or load_machine(machine_id)
+    # YAML M-code keys are integers; JSON persistence converts them to strings.
+    machine_hash = sha256_text(json.dumps(json.loads(json.dumps(machine)), sort_keys=True))
     setup = (machine.get("setups") or {}).get(setup_id) or {}
     if stock_diameter is None:
         stock_diameter = (manifest.stock_diameter.value if (manifest and manifest.stock_diameter) else float(setup.get("stock_diameter", 0.375)))
@@ -75,7 +90,14 @@ def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_
     interp = Interpreter(machine)
     res = interp.run(prog)
     tools = build_tools(machine, setup_id)
-    sim = TurningSimulator(stock, tools, tolerance=float(machine.get("contact_tolerance", 0.0002)), keep_history=True).run(res.motions)
+    tolerance = float(machine.get("contact_tolerance", 0.0002))
+    sim = TurningSimulator(stock, tools, tolerance=tolerance, keep_history=True).run(res.motions)
+    # Clearance and depth of cut are judged on the largest bar the stock tolerance allows; the finished
+    # profile and the playback use the nominal bar.
+    plus = manifest.stock_diameter.plus if (manifest and manifest.stock_diameter) else 0.0
+    largest = stock_diameter + (plus or float(setup.get("stock_tolerance", 0.0)))
+    worst = TurningSimulator(Stock(diameter=largest, z_front=stock_front_z, z_back=stock.z_back), tools,
+                             tolerance=tolerance, keep_history=True).run(res.motions)
 
     material = None
     if manifest and manifest.material:
@@ -86,17 +108,35 @@ def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_
 
     checks: list[CheckResult] = [
         C.check_syntax(prog),
+        check_number_format(prog, machine),
         C.check_dialect(res, machine),
+        check_allowed_codes(prog, machine),
         C.check_units_and_modes(res, manifest, machine),
         C.check_unknown_positions(res),
         C.check_spindle_feed(res, machine),
-        C.check_rapid_collisions(sim),
+        check_machine_state(res, machine, setup),
+        check_cutting_limits(worst, machine, setup, material, largest),
+        C.check_rapid_collisions(worst),
         C.check_guide_bushing_support(res, sim, machine, stock.radius),
-        C.check_profile(sim, manifest, unfulfilled=set(unfulfilled or ())),
+        C.check_profile(sim, manifest, unfulfilled=set(unfulfilled or ()),
+                        nose_radius=max((t.nose_radius for t in tools.values()), default=0.008) or 0.008),
         C.check_feature_coverage(manifest, covered_feature_ids, sim, unfulfilled=unfulfilled),
         C.check_requirements_quality(manifest),
         C.check_rpm_at_diameter(res, machine, material),
     ]
+    gaps = []
+    known_tools = {int(t['number']) for t in setup.get('tools', []) if t.get('type') == 'od_turning'}
+    for m in res.motions:
+        if m.is_move() and m.start != m.end and m.tool not in known_tools:
+            gaps.append(Finding(block=m.label, message=f"Tool {m.tool} has no qualified turning envelope in this setup."))
+        if m.is_move() and m.comp in ('G41', 'G42'):
+            gaps.append(Finding(block=m.label, message="Imported G41/G42 compensation is not geometrically modeled."))
+        if m.is_move() and m.state and m.state.units == 'mm':
+            gaps.append(Finding(block=m.label, message="Metric NC simulation is not qualified in this inch-only build."))
+    checks.append(CheckResult(id="model_scope", title="Simulation coverage", status=Status.UNSUPPORTED if gaps else Status.PASS,
+                              summary=f"{len(gaps)} unsupported simulation condition(s)" if gaps else "HEAD1 inch turning with configured tool envelopes",
+                              findings=gaps, assumptions=["Linear rapid interpolation; 2D tool/holder contact model; no HEAD2 or workholding body collision checks."]))
+    checks.append(check_machine_confirmed(machine, material))
     target = None
     if manifest:
         if unfulfilled:
@@ -108,6 +148,8 @@ def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_
         manifest_sha256=sha256_text(manifest.model_dump_json()) if manifest else "",
         machine_id=machine_id, checks=checks, software_version=__version__,
         backplot_svg=backplot_svg(sim, target, title=title or f"{machine_id} backplot"),
+        machine_sha256=machine_hash, setup_id=setup_id, not_covered=list(NOT_COVERED),
+        simulation=playback_data(sim, tools, target) if include_playback else None,
     )
     prof = rep.by_id("profile")
     if prof and prof.status != Status.UNKNOWN:
@@ -115,8 +157,51 @@ def verify_program(nc_text: str, manifest: RequirementsManifest | None, machine_
             rep.profile_deviation_max_in = float(prof.summary.split("max radial deviation")[1].split("in")[0])
         except Exception:
             pass
-    rep.release, rep.release_reasons = decide_release(checks)
+    finalize(rep)
     return rep
+
+
+def check_machine_confirmed(machine: dict, material: dict | None) -> CheckResult:
+    """Facts nobody has confirmed on the real machine become questions: they can never give a go."""
+    questions = []
+    if not machine.get("verified"):
+        questions.append("Is the machine profile right for this machine? Confirm it from the control's parameter "
+                         "backup and the Star manuals; it is marked unverified.")
+    if material and not material.get("verified"):
+        questions.append(f"Are the cutting limits for {material.get('name', 'this material')} the shop's own? "
+                         "They are marked unverified.")
+    return CheckResult(
+        id="machine_calibration", title="Machine and cutting limits confirmed",
+        status=Status.UNKNOWN if questions else Status.PASS,
+        summary=f"{len(questions)} unconfirmed" if questions else "marked confirmed",
+        findings=[Finding(message=q) for q in questions])
+
+
+def finalize(rep: VerificationReport) -> None:
+    """Set the release status and the verdict from the checks. Call again after adding checks."""
+    rep.release, rep.release_reasons = decide_release(rep.checks)
+    rep.verdict, rep.verdict_reasons = decide_verdict(rep.checks)
+
+
+def decide_verdict(checks: list[CheckResult]) -> tuple[str, list[str]]:
+    """Any failed check: no-go. Otherwise anything unknown or not modeled: a question. Else go."""
+    blocking = [c for c in checks if c.blocks_release]
+    failed = [c for c in blocking if c.status == Status.FAIL]
+    if failed:
+        reasons = []
+        for c in failed:
+            first = next((f for f in c.findings if f.severity == "error"), None)
+            detail = f"{first.block + ': ' if first and first.block else ''}{first.message}" if first else c.summary
+            reasons.append(f"{c.title}: {detail}")
+        return "NO_GO", reasons
+    open_checks = [c for c in blocking if c.status in (Status.UNKNOWN, Status.UNSUPPORTED, Status.NOT_RUN)]
+    if open_checks:
+        reasons = []
+        for c in open_checks:
+            asked = [f"{f.block + ': ' if f.block else ''}{f.message}" for f in c.findings if f.severity == "error"]
+            reasons.extend(asked or [f"{c.title}: {c.summary}"])
+        return "QUESTION", reasons
+    return "GO", []
 
 
 def decide_release(checks: list[CheckResult]) -> tuple[Status, list[str]]:
@@ -138,10 +223,12 @@ def decide_release(checks: list[CheckResult]) -> tuple[Status, list[str]]:
 
 
 def report_markdown(rep: VerificationReport) -> str:
-    lines = [f"# Verification report", "", f"Release: **{rep.release.value}**", ""]
-    for r in rep.release_reasons:
+    lines = ["# Verification report", "", f"Verdict: **{VERDICT_LABELS[rep.verdict]}**", ""]
+    for r in rep.verdict_reasons:
         lines.append(f"- {r}")
-    lines.append("")
+    if rep.not_covered:
+        lines += ["", "Not covered by this verdict:"] + [f"- {item}" for item in rep.not_covered]
+    lines += ["", f"Release status: {rep.release.value}", ""]
     lines.append("| Check | Status | Summary |")
     lines.append("| --- | --- | --- |")
     for c in rep.checks:

@@ -6,3 +6,9 @@ __pycache__/
 data/jobs/
 .env
 *.log
+build/
+dist/
+data/build-smoke/
+data/desktop-smoke/
+data/test-*/
+packaging/licenses/

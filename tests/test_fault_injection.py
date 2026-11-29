@@ -1,0 +1,181 @@
+"""Known ways to get a bad program approved. The right verdict is never GO.
+
+Each fault is planted on its own in a program that passes, and judged against a machine profile
+marked verified, so the standing "machine not verified" question cannot hide a missed fault.
+Add every newly found miss here.
+"""
+import re
+from pathlib import Path
+
+import pytest
+
+from swissnc.planner_default import default_plan
+from swissnc.post.fanuc18itb import post_process
+from swissnc.requirements import inches
+from swissnc.schemas import RequirementsManifest, Status
+from swissnc.verify import load_machine, verify_program
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = (Path(__file__).parent / "fixtures" / "simple_step_base.nc").read_text(encoding="utf-8")
+MANIFEST_PATH = ROOT / "examples" / "simple_step_manifest.json"
+BLOCKED = (Status.FAIL, Status.UNKNOWN, Status.UNSUPPORTED)
+
+
+def load_manifest() -> RequirementsManifest:
+    return inches(RequirementsManifest.model_validate_json(MANIFEST_PATH.read_text(encoding="utf-8")))
+
+
+def verify(nc, machine, manifest=None):
+    return verify_program(nc, manifest or load_manifest(), assume_start_at_reference=True, machine_override=machine)
+
+
+# --------------------------------------------------------------------------- fault builders
+def sub(text, n, old, new):
+    """Replace `old` with `new` inside block N<n> only; fail loudly if nothing changes."""
+    lines, hit = text.splitlines(), False
+    for i, line in enumerate(lines):
+        if line.startswith(f"N{n:04d} ") and old in line:
+            lines[i], hit = line.replace(old, new, 1), True
+    assert hit, f"fault did not apply: N{n:04d} {old}"
+    return "\n".join(lines) + "\n"
+
+
+def subs(*steps):
+    def apply(text):
+        for n, old, new in steps:
+            text = sub(text, n, old, new)
+        return text
+    return apply
+
+
+def drop(*numbers):
+    def apply(text):
+        keep = [l for l in text.splitlines() if not any(l.startswith(f"N{n:04d} ") for n in numbers)]
+        assert len(keep) == len(text.splitlines()) - len(numbers), "fault did not apply"
+        return "\n".join(keep) + "\n"
+    return apply
+
+
+def insert_before(n, *blocks):
+    def apply(text):
+        lines = text.splitlines()
+        i = next(i for i, l in enumerate(lines) if l.startswith(f"N{n:04d} "))
+        lines[i:i] = blocks
+        return "\n".join(lines) + "\n"
+    return apply
+
+
+def every(old, new):
+    def apply(text):
+        assert old in text, f"fault did not apply: {old}"
+        return text.replace(old, new)
+    return apply
+
+
+def shift_shoulder(dz):
+    def apply(text):
+        changed = text
+        for n in range(350, 480, 10):
+            changed = re.sub(rf"(N{n:04d} [^;]*Z)(-?\d+\.\d+)",
+                             lambda m: f"{m.group(1)}{float(m.group(2)) + dz:.4f}", changed)
+        assert changed != text, "fault did not apply"
+        return changed
+    return apply
+
+
+def fault(name, caught_by, mutate):
+    return pytest.param(mutate, caught_by, id=name)
+
+
+FAULTS = [
+    # wrong shape
+    fault("diameter-0.0015-oversize", "profile", subs((330, "X0.2000", "X0.2015"), (350, "X0.2000", "X0.2015"))),
+    fault("diameter-0.002-undersize", "profile", subs((330, "X0.2000", "X0.1980"), (350, "X0.2000", "X0.1980"))),
+    fault("second-diameter-0.003-oversize", "profile", subs((470, "X0.3000", "X0.3030"), (480, "X0.3000", "X0.3030"))),
+    fault("shoulder-0.005-long", "profile", shift_shoulder(0.005)),
+    fault("shoulder-0.002-long", "profile", shift_shoulder(0.002)),
+    fault("shoulder-0.005-short", "profile", shift_shoulder(-0.005)),
+    fault("face-0.010-long", "coverage", subs((100, "Z0.0000", "Z-0.0100"))),
+    fault("face-0.0015-long", "coverage", subs((100, "Z0.0000", "Z-0.0015"))),
+    fault("last-section-stops-short", "profile", subs((480, "Z1.5080", "Z1.4080"))),
+    fault("dropped-zero-in-diameter", "profile", subs((330, "X0.2000", "X0.0200"))),
+    fault("finish-pass-deleted", "profile", drop(*range(350, 480, 10))),
+    # motion
+    fault("retract-into-bar", "collision", subs((120, "Z-0.0300", "Z0.0300"))),
+    fault("clearing-move-inward", "collision", subs((210, "X0.4050", "X0.3000"))),
+    fault("rapid-instead-of-feed", "collision", subs((350, "G01", "G00"))),
+    # cutting conditions
+    fault("one-roughing-pass-deleted", "cutting_limits", drop(230, 240, 250, 260, 270)),
+    fault("all-roughing-deleted", "cutting_limits", drop(*range(180, 280, 10))),
+    fault("finish-feed-10x", "cutting_limits", subs((340, "F0.0023", "F0.0230"))),
+    fault("roughing-feed-10x", "cutting_limits", subs((190, "F0.0035", "F0.0350"), (240, "F0.0035", "F0.0350"))),
+    fault("surface-speed-10x", "cutting_limits", subs((300, "S250", "S2500"))),
+    fault("constant-speed-lost", "cutting_limits", every("G96 S250", "G97 S250")),
+    fault("feed-per-minute", "cutting_limits", subs((10, "G99", "G98"))),
+    fault("speed-clamp-deleted", "cutting_limits", drop(60, 140, 290)),
+    fault("speed-clamp-above-machine", "spindle_feed", every("G50 S6000", "G50 S60000")),
+    fault("spindle-never-started", "spindle_feed", every("M03", "")),
+    fault("spindle-backwards", "machine_state", every("M03", "M04")),
+    fault("coolant-never-on", "machine_state", drop(80, 160, 310)),
+    fault("M08-used-for-coolant", "machine_state", every("M25", "M08")),
+    # codes and setup
+    fault("collet-opens-before-cut", "allowed_codes", insert_before(320, "M11;")),
+    fault("unknown-subprogram", "dialect", insert_before(320, "M98 P9999;")),
+    fault("M99-mid-program", "allowed_codes", insert_before(320, "M99;")),
+    fault("wait-for-missing-path", "allowed_codes", insert_before(320, "M200;")),
+    fault("wrong-tool-station", "model_scope", subs((40, "T100", "T200"))),
+    fault("wrong-wear-offset", "machine_state", subs((50, "T01", "T02"))),
+    fault("wear-offset-never-applied", "machine_state", subs((50, " T01", ""))),
+    fault("metric-mode", "units_modes", subs((10, "G20", "G21"))),
+    fault("nose-compensation-on", "model_scope", subs((10, "G40", "G41"))),
+    # numbers read differently by the control
+    fault("decimal-point-missing", "number_format", subs((360, "Z1.0000", "Z1"))),
+]
+
+
+@pytest.mark.parametrize("mutate, caught_by", FAULTS)
+def test_planted_fault_is_not_approved(verified_machine, mutate, caught_by):
+    report = verify(mutate(BASE), verified_machine)
+    assert report.verdict != "GO", "approved a program with a planted fault"
+    assert report.by_id(caught_by).status in BLOCKED, f"{caught_by} did not object"
+
+
+# --------------------------------------------------------------------------- the passing cases
+def test_unchanged_program_is_go_on_a_verified_machine(verified_machine):
+    report = verify(BASE, verified_machine)
+    assert report.verdict == "GO", report.verdict_reasons
+
+
+def test_unchanged_program_is_a_question_only_because_the_machine_is_unverified():
+    report = verify(BASE, load_machine("star_sv32jii_fanuc18itb"))
+    assert report.verdict == "QUESTION", report.verdict_reasons
+    objecting = [c.id for c in report.checks if c.blocks_release and c.status in BLOCKED]
+    assert objecting == ["machine_calibration"]
+
+
+def test_freshly_generated_program_is_go_on_a_verified_machine(verified_machine):
+    manifest = load_manifest()
+    setup = verified_machine["setups"]["default"]
+    nc, _ = post_process(default_plan(manifest, verified_machine, setup), verified_machine, setup)
+    report = verify(nc, verified_machine, manifest)
+    assert report.verdict == "GO", report.verdict_reasons
+
+
+# --------------------------------------------------------------------------- known gaps
+def _shrink_diameter(features):
+    features["F2"].diameter.value = 0.220
+
+
+def _move_shoulder(features):
+    features["F2"].z_end.value = features["F3"].z_start.value = 1.100
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="a misread drawing needs independent drawing checks (work package C)")
+@pytest.mark.parametrize("misread", [_shrink_diameter, _move_shoulder], ids=["diameter", "shoulder"])
+def test_misread_drawing_is_not_approved(verified_machine, misread):
+    manifest = load_manifest()
+    misread({f.id: f for f in manifest.features})
+    setup = verified_machine["setups"]["default"]
+    nc, _ = post_process(default_plan(manifest, verified_machine, setup), verified_machine, setup)
+    assert verify(nc, verified_machine, manifest).verdict != "GO"

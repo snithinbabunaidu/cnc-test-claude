@@ -4,21 +4,23 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "swissnc"
-version = "0.1.0"
+version = "0.2.0"
 description = "Drawing-to-NC pipeline with independent verification for a Star SV-32JII / FANUC 18i-TB Swiss lathe"
 requires-python = ">=3.11"
 dependencies = [
-  "anthropic>=1.4",
   "fastapi>=0.128",
   "uvicorn[standard]>=0.30",
   "shapely>=2.0",
   "pyyaml>=6",
   "python-multipart>=0.0.9",
   "pydantic>=2.7",
+  "pillow>=12",
+  "pypdfium2>=5",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "httpx>=0.28", "pyinstaller>=6.22"]
+cloud = ["anthropic>=1.4"]
 
 [tool.setuptools.packages.find]
 include = ["swissnc*"]
