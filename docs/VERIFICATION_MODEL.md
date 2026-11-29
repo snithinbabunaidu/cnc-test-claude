@@ -76,6 +76,7 @@ per axis would be missed. This is listed in the report assumptions.
 | machine_calibration | is the machine profile, and the material's cutting limits, marked verified | PASS/UNKNOWN |
 | drawing_geometry | can the requirements describe one part: no overlapping or missing stretch, nothing in front of Z0, past the overall length or thicker than the bar, no negative tolerance | PASS/FAIL/UNKNOWN |
 | drawing_text | for a PDF drawing with text: is each number in the requirements printed on it, and each printed dimension used (see Drawing checks) | PASS/WARN/UNKNOWN |
+| dimensions_confirmed | has a person typed or confirmed every dimension, the material, and that nothing is missing (see Confirming dimensions) | PASS/UNKNOWN |
 
 Release = PASS only if every blocking check is PASS or WARN.
 
@@ -84,15 +85,44 @@ Release = PASS only if every blocking check is PASS or WARN.
 | Verdict | When | Approval |
 | --- | --- | --- |
 | NO-GO | any blocking check FAIL | blocked |
-| QUESTION | otherwise, anything UNKNOWN or UNSUPPORTED, including an unverified machine profile | blocked until answered |
+| QUESTION | otherwise, anything UNKNOWN or UNSUPPORTED, including an unverified machine profile or a value nobody has confirmed | blocked until answered |
 | GO for a supervised first part | every blocking check PASS or WARN | after human review |
 
 The shipped machine profile is marked unverified, so no program gets a GO until the shop confirms it
 and the cutting limits. With AI drawing reading on, a failed or missing AI review also blocks.
 
-Not covered by any verdict yet: independent confirmation of drawing dimensions (a PDF with text gets a
-comparison with that text only), 3D machine collisions and the second path, and certification of the
-simulation against the real machine.
+Not covered by any verdict yet: an independent second reading of the drawing (there is one person's
+confirmation and, for a PDF with text, a comparison with that text), 3D machine collisions and the
+second path, and certification of the simulation against the real machine.
+
+## Confirming dimensions (swissnc/checks/confirmation.py, confirm.py)
+
+A dimension counts when a person typed it, or checked it against the drawing and confirmed it. Values a
+model read, taken from a file or a reference program without a person's mark, or assumed stay open, and
+the verdict is a question that names them. So do the material and whether anything is missing from the
+requirements. A second model call that agrees does not count.
+
+- The datum is not asked for: a Z position of zero without a tolerance, on a face or a stretch of the
+  profile.
+- In the app, a job with open values stops before planning and shows the drawing beside them. On a PDF
+  with its own text it marks where a value or its limits are printed. A person confirms or corrects
+  each value, confirms the material and completeness and gives their name, or skips, which ends in a
+  question. The program is generated from the corrected values.
+- The name, time and changes are kept with the job. A confirmation belongs to the drawing files it was
+  made on: with a different drawing attached it no longer counts. Confirmations in a model's output are
+  discarded.
+- Editing confirmed requirements in the form keeps the confirmations of values left unchanged. Removing
+  a feature there asks about completeness again.
+- A job run without the confirm step, and `python -m swissnc.verify`, cannot confirm anything.
+
+What it does not do:
+
+- It cannot tell whether the person was right. A confirmed wrong value is believed; on a text PDF the
+  drawing check still warns when the number is not printed, and two swapped numbers pass both.
+- The name is typed, not a login.
+- A requirements file that marks values as typed, or carries a confirmation, is taken as the person's
+  own statement.
+- It has not been timed with a machinist.
 
 ## Drawing checks (swissnc/checks/geometry.py, drawing_text.py)
 
@@ -109,7 +139,8 @@ chamfers).
 - the stock diameter and limits (when read from the drawing), the material and the units;
 - the other way round: every printed diameter, length and chamfer must be used.
 
-A mismatch on a value read from the drawing is a question. A value a person typed is only warned about.
+A mismatch on a value a program read is a question. A value a person typed or confirmed is only warned
+about.
 The reference program in a job is judged with the same drawing checks.
 
 What it does not do:
@@ -120,8 +151,7 @@ What it does not do:
 - A position found by subtraction (dimensioned from the back of the part) raises a question, and
   callouts it does not understand, such as threads, can raise unnecessary ones.
 - It does not run on images, on scanned pages (a page mostly covered by a picture is ignored even if
-  it has recognized text) or on text drawn as lines. The report then says that the drawing dimensions
-  are not independently confirmed.
+  it has recognized text) or on text drawn as lines. Those values rest on the person who confirms them.
 
 It has been measured on generated drawings only (`BENCHMARK.md`).
 
@@ -129,10 +159,11 @@ It has been measured on generated drawings only (`BENCHMARK.md`).
 
 `test_fault_injection.py` plants known faults one at a time in a passing program, judged against a
 profile marked verified; each must not be approved. They cover wrong shape, motion into the bar,
-cutting conditions, spindle, coolant and offsets, machine codes and a missing decimal point. Two
-misread-requirements cases are listed there as expected failures: with no drawing to compare against,
-a consistent misread passes. `test_drawing_checks.py` covers the drawing checks and
-`test_machine_rules.py` the machine rules. Add every newly found miss to the fault list.
+cutting conditions, spindle, coolant and offsets, machine codes and a missing decimal point. A misread
+value a program read must end in a question; the same value confirmed by a person is listed as an
+expected failure, since nothing else has read the drawing. `test_drawing_checks.py` covers the drawing
+checks, `test_confirm.py` the confirm step and `test_machine_rules.py` the machine rules. Add every
+newly found miss to the fault list.
 
 Planned: diameter read as radius, Z reversed, changed holder, per-axis rapid model.
 
@@ -140,5 +171,6 @@ Planned: diameter read as radius, Z reversed, changed holder, per-axis rapid mod
 
 "Within this model, with these setup assumptions, this exact program text (sha256 in the report) produces the
 manifest's turned profile without any modeled contact, in an allowed machine state and inside the recorded
-cutting limits." It does not say that the manifest matches the drawing beyond the drawing checks above, and it
-is not a substitute for touching off the tools and measuring the first part.
+cutting limits." Every dimension in that manifest was typed or confirmed by a person. It does not say that the
+person was right beyond the drawing checks above, and it is not a substitute for touching off the tools and
+measuring the first part.

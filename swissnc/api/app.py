@@ -1,4 +1,4 @@
-"""FastAPI application: job submission, status, SSE event stream, answers, artifacts.
+"""FastAPI application: job submission, status, SSE event stream, answers, confirmations, artifacts.
 
 Run with ``python run_server.py`` (uvicorn, http://127.0.0.1:8765). The API lives
 under ``/api``; ``frontend/`` is served statically at ``/``.
@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .jobs import DEFAULT_MACHINE_ID, JobStore
+from .jobs import ACTIVE_STATUSES, DEFAULT_MACHINE_ID, JobStore
 from .review import approve, approval_valid
 from .local_setup import start_pull, progress
 from ..paths import ROOT, DATA
@@ -46,6 +46,22 @@ MODES = ("generate", "audit")
 class AnswersBody(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
     proceed_with_defaults: bool = False
+
+
+class ConfirmedValue(BaseModel):
+    value: float = Field(allow_inf_nan=False)
+    plus: float = Field(ge=0, allow_inf_nan=False)
+    minus: float = Field(ge=0, allow_inf_nan=False)
+
+
+class ConfirmBody(BaseModel):
+    reviewer: str = Field("", max_length=120)
+    values: dict[str, ConfirmedValue] = Field(default_factory=dict)  # only the values the person confirmed
+    material: Optional[str] = Field(None, max_length=120)
+    material_condition: Optional[str] = Field(None, max_length=120)
+    material_confirmed: bool = False
+    complete: bool = False
+    skip: bool = False
 
 
 class ApprovalBody(BaseModel):
@@ -196,7 +212,7 @@ def create_app(store: Optional[JobStore] = None) -> FastAPI:
             raise HTTPException(400, 'Select an available machine profile')
         if setup_id not in load_machine(machine_id).get('setups', {}):
             raise HTTPException(400, 'Select an available machine setup')
-        if any(j['status'] in ('queued', 'running', 'waiting_for_answers') for j in store.list()):
+        if any(j['status'] in ACTIVE_STATUSES for j in store.list()):
             raise HTTPException(409, 'Finish the current job before starting another.')
         settings = read_settings()
         if settings.provider == 'ollama':
@@ -289,6 +305,23 @@ def create_app(store: Optional[JobStore] = None) -> FastAPI:
         except ValueError as e:
             raise HTTPException(409, str(e))
         return {"ok": True}
+
+    @api.post("/jobs/{job_id}/confirm")
+    def post_confirmation(job_id: str, body: ConfirmBody):
+        job = _job(job_id)
+        try:
+            store.post_confirmation(job, body.model_dump())
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+        return {"ok": True}
+
+    @api.get("/jobs/{job_id}/pages/{name}")
+    def get_page(job_id: str, name: str):
+        job = _job(job_id)
+        path = job.dir / "artifacts" / name
+        if not re.fullmatch(r"drawing-page-\d{1,2}\.png", name) or not path.is_file():
+            raise HTTPException(404, "drawing page not found")
+        return FileResponse(path, media_type="image/png")
 
     @api.get("/jobs/{job_id}/nc")
     def get_nc(job_id: str):

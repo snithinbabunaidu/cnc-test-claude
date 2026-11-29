@@ -80,6 +80,7 @@ def main():
         return
     import uvicorn
     from swissnc.api.app import app
+    from swissnc.api.jobs import ACTIVE_STATUSES
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(('127.0.0.1', args.port))
     port = sock.getsockname()[1]
@@ -108,7 +109,7 @@ def main():
     open_button.pack(side='left', padx=(0, 8))
 
     def close():
-        active = any(j['status'] in ('running', 'queued', 'waiting_for_answers') for j in app.state.store.list())
+        active = any(j['status'] in ACTIVE_STATUSES for j in app.state.store.list())
         if active and not messagebox.askyesno('Job running', 'Closing will stop the current job. Close SwissNC?'):
             return
         server.should_exit = True

@@ -12,6 +12,9 @@ upload (drawing pdf/png, notes, optional reference NC)
 [clarify]             questions -> user answers -> manifest revised (max 2 rounds)
    |
    v
+[confirm]             values a program read -> a person confirms or corrects them beside the drawing
+   |
+   v
 +-> [planner agent]   manifest + machine + setup (+ previous findings) -> OperationPlan
 |      |
 |      v
@@ -55,7 +58,7 @@ the manifest is wrong, which is why the manifest carries sources and questions.
 
 All stage boundaries are Pydantic models in `swissnc/schemas.py`:
 
-- `RequirementsManifest` (features, dims with source/confidence, questions)
+- `RequirementsManifest` (features, dims with source/confidence, questions, a person's confirmation)
 - `OperationPlan` (operations with tool ids, profiles as (z, x_dia) points, cutting data, unfulfilled features)
 - `VerificationReport` (checks with PASS/FAIL/WARN/UNKNOWN/UNSUPPORTED, findings with block labels, assumptions, hashes)
 
@@ -71,7 +74,7 @@ Usage (tokens, seconds, model actually used) is logged per call and returned wit
 ## Web layer
 
 FastAPI serves the API under `/api` and the static page from `frontend/`. Jobs run in worker threads, stream
-events over SSE, block on user answers with a threading event, and persist to `data/jobs/<id>/`. Every
+events over SSE, block on user answers and confirmations with threading events, and persist to `data/jobs/<id>/`. Every
 iteration's manifest, plan, program and report are written to `data/jobs/<id>/artifacts/`.
 
 ## What is deliberately not here yet

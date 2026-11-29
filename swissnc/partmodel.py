@@ -12,7 +12,7 @@ from typing import Literal, Optional
 
 from pydantic import Field
 
-from .schemas import BaseModel, Dim, Feature, FeatureKind, Question, RequirementsManifest
+from .schemas import BaseModel, Dim, Feature, FeatureKind, Question, RequirementsManifest, Review
 
 PROFILE_KINDS = (FeatureKind.od_cylinder, FeatureKind.neck, FeatureKind.flange, FeatureKind.taper,
                  FeatureKind.chamfer)
@@ -62,6 +62,7 @@ class PartModel(BaseModel):
     notes: list[str] = Field(default_factory=list)
     extraction_notes: list[str] = Field(default_factory=list)
     confirmations: dict[str, list[str]] = Field(default_factory=dict)  # value path -> readers or people who agree
+    review: Optional[Review] = None  # a person's check against the drawing, kept across conversions
 
     @classmethod
     def from_manifest(cls, manifest: RequirementsManifest) -> "PartModel":
@@ -80,7 +81,7 @@ class PartModel(BaseModel):
                    stock_diameter=manifest.stock_diameter, overall_length=manifest.overall_length,
                    general_tolerance=manifest.general_tolerance, segments=segments, other_features=others,
                    questions=manifest.questions, notes=manifest.notes,
-                   extraction_notes=manifest.extraction_notes).model_copy(deep=True)
+                   extraction_notes=manifest.extraction_notes, review=manifest.review).model_copy(deep=True)
 
     def to_manifest(self) -> RequirementsManifest:
         features = [f.model_copy(deep=True) for f in self.other_features]
@@ -100,7 +101,8 @@ class PartModel(BaseModel):
             part_name=self.part_name, drawing_ref=self.drawing_number, revision=self.revision, unit=self.units,
             material=self.material, material_condition=self.material_condition, stock_diameter=self.stock_diameter,
             overall_length=self.overall_length, general_tolerance=self.general_tolerance, features=features,
-            notes=self.notes, questions=self.questions, extraction_notes=self.extraction_notes)
+            notes=self.notes, questions=self.questions, extraction_notes=self.extraction_notes,
+            review=self.review)
 
     def in_inches(self) -> "PartModel":
         """A copy with every length in inches. Drawing dimension texts stay as written."""

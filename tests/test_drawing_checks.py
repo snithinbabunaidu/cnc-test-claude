@@ -12,10 +12,11 @@ from swissnc.bench.misreads import measure
 from swissnc.bench.pdf import write_pdf
 from swissnc.checks.drawing_text import check_drawing_text, parse_drawing_text, pdf_text
 from swissnc.checks.geometry import check_geometry
-from swissnc.orchestrator import TEXT_ONLY, run_job
+from swissnc.orchestrator import run_job
 from swissnc.partmodel import PartModel
 from swissnc.pipeline import JobInputs
 from swissnc.schemas import Dim, Feature, FeatureKind, RequirementsManifest, Source, Status
+from swissnc.verify import TEXT_ONLY, UNCONFIRMED
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 LINES = ["Ø.200 ±.001", "Ø.300 ±.001", "1.000 ±.001", "1.500 ±.001", "MATERIAL: 440C ANNEALED",
@@ -169,24 +170,32 @@ def test_text_on_a_scanned_page_is_not_relied_on(tmp_path, share, read):
     assert ("MATERIAL" in pdf_text(tmp_path / "drawing.pdf")) == read
 
 
-def run(tmp_path, monkeypatch, machine, manifest, document, extra=()):
+def run(tmp_path, monkeypatch, machine, manifest, document, extra=(), confirm=None):
     monkeypatch.setattr("swissnc.orchestrator.load_machine", lambda _: copy.deepcopy(machine))
     (tmp_path / "drawing.pdf").write_bytes(document)
     (tmp_path / "manifest.json").write_text(manifest.model_dump_json(), encoding="utf-8")
     files = [tmp_path / "drawing.pdf", tmp_path / "manifest.json", *extra]
-    result = run_job(JobInputs(tmp_path / "job", files, options={"provider": "manual"}), lambda _: None, lambda _: {})
+    result = run_job(JobInputs(tmp_path / "job", files, options={"provider": "manual"}), lambda _: None, lambda _: {},
+                     confirm)
     assert result.error is None, result.summary
     return result
 
 
-def job(*args):
-    return run(*args).verification
+def job(*args, **kwargs):
+    return run(*args, **kwargs).verification
 
 
-def test_a_job_with_matching_drawing_text_can_go(tmp_path, monkeypatch, verified_machine):
-    report = job(tmp_path, monkeypatch, verified_machine, demo(), pdf(LINES))
+def test_a_job_with_matching_drawing_text_can_go_once_confirmed(tmp_path, monkeypatch, verified_machine, confirm_all):
+    report = job(tmp_path, monkeypatch, verified_machine, demo(), pdf(LINES), confirm=confirm_all)
     assert report.verdict == "GO", report.verdict_reasons
     assert report.by_id("drawing_text").status == Status.PASS
+    assert report.not_covered[0].startswith("Dimensions rest on one person and the PDF's text")
+
+
+def test_matching_drawing_text_alone_is_not_enough_for_go(tmp_path, monkeypatch, verified_machine):
+    report = job(tmp_path, monkeypatch, verified_machine, demo(), pdf(LINES))
+    assert report.by_id("drawing_text").status == Status.PASS
+    assert report.verdict == "QUESTION", report.verdict_reasons
     assert TEXT_ONLY in report.not_covered
 
 
@@ -212,7 +221,7 @@ def test_a_reference_program_gets_the_same_requirement_checks(tmp_path, monkeypa
 def test_a_drawing_without_a_text_layer_is_said_to_be_unchecked(tmp_path, monkeypatch, verified_machine):
     report = job(tmp_path, monkeypatch, verified_machine, demo(), pdf([]))
     assert report.by_id("drawing_text") is None
-    assert "Drawing dimensions are not independently confirmed." in report.not_covered
+    assert UNCONFIRMED in report.not_covered
 
 
 # --------------------------------------------------------------------------- generated PDFs
