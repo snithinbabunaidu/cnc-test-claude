@@ -45,8 +45,11 @@ per axis would be missed. This is listed in the report assumptions.
 - Tools are convex polygons relative to the programmed (imaginary tip) point: an insert (35 degree wedge,
   93 degree lead by default, nose arc tangent to the tip's Z and X lines, i.e. FANUC imaginary nose #3 geometry)
   and a holder box. Both come from the setup record.
-- A feed move removes everything the insert sweeps (convex hull of the insert at both ends of each segment);
-  the holder must not touch stock. A rapid move must touch nothing. Contact tolerance 0.0002 in.
+- A feed move removes everything the insert sweeps (convex hull of the insert at both ends of each segment).
+  The holder must not touch what that leaves, nor material it reaches before the insert cuts it: any part of
+  the holder with no insert ahead of it along the move is also checked against the bar as the segment found
+  it. So a holder travelling ahead of the insert into uncut bar is a collision, and one following its own
+  cut is not. A rapid move must touch nothing. Contact tolerance 0.0002 in.
 - Material that becomes disconnected from the bar (facing slug, parted piece) is removed from the model.
 - Arcs are chorded (24 segments).
 - The program is simulated twice: collisions and depth of cut on the largest bar the stock tolerance

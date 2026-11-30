@@ -83,6 +83,18 @@ def shift_shoulder(dz):
     return apply
 
 
+def backward_pass_through_a_collar(text):
+    """Every turning pass hops over a thin collar at Z0.49, which a finish pass toward -Z then takes off.
+    The holder trails the tip toward -Z, so on that pass it reaches the collar before the insert does."""
+    for n, retract, again, x in ((190, "X0.3350", "Z0.5420", "X0.3150"), (240, "X0.2750", "Z0.5312", "X0.2550")):
+        text = sub(text, n, "Z0.9947", "Z0.4900")
+        text = insert_before(n + 10, f"G01 {retract} Z0.4800;", "G00 X0.4050;", f"G00 {again};",
+                             f"G01 {x} F0.0035;", "G01 Z0.9947;")(text)
+    text = sub(text, 350, "Z0.9996", "Z0.4900")
+    return insert_before(360, "G01 X0.2200 Z0.4800;", "G00 X0.4050;", "G00 Z0.9000;", "G01 X0.2110;",
+                         "G01 X0.2000 Z0.4500;", "G01 Z0.9996;")(text)
+
+
 def fault(name, caught_by, mutate):
     return pytest.param(mutate, caught_by, id=name)
 
@@ -104,6 +116,7 @@ FAULTS = [
     fault("retract-into-bar", "collision", subs((120, "Z-0.0300", "Z0.0300"))),
     fault("clearing-move-inward", "collision", subs((210, "X0.4050", "X0.3000"))),
     fault("rapid-instead-of-feed", "collision", subs((350, "G01", "G00"))),
+    fault("holder-ahead-of-the-cut", "collision", backward_pass_through_a_collar),
     # cutting conditions
     fault("one-roughing-pass-deleted", "cutting_limits", drop(230, 240, 250, 260, 270)),
     fault("all-roughing-deleted", "cutting_limits", drop(*range(180, 280, 10))),
