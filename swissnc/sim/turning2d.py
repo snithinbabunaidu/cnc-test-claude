@@ -6,7 +6,9 @@ nose). A move sweeps each convex polygon along the path; the swept region is the
 convex hull of the polygon at the start and at the end (exact for convex shapes
 and straight moves; arcs are chorded).
 
-  * feed move : stock <- stock - swept(insert); the holder must not touch stock
+  * feed move : stock <- stock - swept(insert); the holder must not touch what is
+                left, nor material it reaches before the insert cuts it (a holder
+                that travels ahead of the insert)
   * rapid move: no polygon of the tool may touch stock
 
 Everything is in programmed units (inches for this project). X inputs are
@@ -17,10 +19,12 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from shapely.geometry import LineString, MultiPolygon, Point, Polygon
+from shapely.geometry import LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon
 from shapely.ops import unary_union
 
 from ..nc.interpreter import Motion
+
+_REACH = 100.0  # in; farther apart than any two points of one tool
 
 
 # ----------------------------------------------------------------------------- tools
@@ -142,6 +146,36 @@ def _sweep(part: ConvexPart, p0: tuple[float, float], p1: tuple[float, float]) -
     return unary_union([a, b]).convex_hull
 
 
+def _sweep_shape(shape, p0: tuple[float, float], p1: tuple[float, float]):
+    """_sweep for a shape that need not be convex or in one piece: all it covers going from p0 to p1."""
+    pieces = []
+    for g in getattr(shape, "geoms", [shape]):
+        if g.geom_type != "Polygon" or g.is_empty:
+            continue
+        a = [(z + p0[0], r + p0[1]) for z, r in g.exterior.coords]
+        b = [(z + p1[0], r + p1[1]) for z, r in g.exterior.coords]
+        sides = [MultiPoint([a[k], a[k + 1], b[k + 1], b[k]]).convex_hull for k in range(len(a) - 1)]
+        pieces += [Polygon(a), Polygon(b), *(s for s in sides if s.geom_type == "Polygon")]
+    return unary_union(pieces) if pieces else Polygon()
+
+
+def _ahead_sweep(part: ConvexPart, cutters: list[ConvexPart], p0: tuple[float, float], p1: tuple[float, float]):
+    """All that is covered, going from p0 to p1, by the portion of `part` with no insert in front of it.
+
+    A point of the tool that has an insert ahead of it along the move gets to bar material only after
+    that insert has been there. The rest of the part gets there first: all of a holder that travels
+    ahead of the insert, none of one that follows it. The part may overlap an insert."""
+    dz, dr = p1[0] - p0[0], p1[1] - p0[1]
+    length = math.hypot(dz, dr)
+    if length < 1e-9:
+        return Polygon()
+    back = (-dz / length * _REACH, -dr / length * _REACH)
+    ahead = part.polygon_at(0.0, 0.0)
+    for cutter in cutters:  # take away everything that has this insert in front of it
+        ahead = ahead.difference(_sweep(cutter, (0.0, 0.0), back))
+    return _sweep_shape(ahead, p0, p1)
+
+
 def _chord_arc(m: Motion, n: int = 24) -> list[tuple[float, float]]:
     """Discretize an arc motion into (z, r) points including both ends."""
     (x0, z0), (x1, z1) = m.start, m.end
@@ -166,11 +200,12 @@ def _chord_arc(m: Motion, n: int = 24) -> list[tuple[float, float]]:
     return pts
 
 
-def _penetration_depth(inter, poly: Polygon) -> float:
+def _penetration_depth(inter, poly) -> float:
     """Approximate max penetration: largest distance from a point of the
-    intersection to the boundary of the tool polygon it entered."""
+    intersection to the boundary of the tool area (one polygon or several) it entered."""
     if inter.is_empty:
         return 0.0
+    outline = poly.exterior if hasattr(poly, "exterior") else MultiLineString([g.exterior for g in poly.geoms])
     best = 0.0
     geoms = getattr(inter, "geoms", [inter])
     for g in geoms:
@@ -183,8 +218,8 @@ def _penetration_depth(inter, poly: Polygon) -> float:
             for j in range(n + 1):
                 p = Point(minz + (maxz - minz) * i / n, minr + (maxr - minr) * j / n)
                 if g.contains(p):
-                    best = max(best, poly.exterior.distance(p))
-        best = max(best, g.representative_point().distance(poly.exterior))
+                    best = max(best, outline.distance(p))
+        best = max(best, g.representative_point().distance(outline))
     return best
 
 
@@ -219,35 +254,29 @@ class TurningSimulator:
                 res.notes.append(f"tool {m.tool} has no envelope in setup; point tool used")
             for seg in range(len(pts) - 1):
                 p0, p1 = pts[seg], pts[seg + 1]
-                for part in tool.parts:
+                # on a feed move the inserts cut; the other parts, and every part on a rapid, must miss the bar
+                cutters = [] if m.kind == "rapid" else [part for part in tool.parts if part.cutting]
+                uncut = stock  # the bar as this segment finds it
+                for part in cutters:
                     swept = _sweep(part, p0, p1)
+                    before = stock.area
+                    removed = stock.intersection(swept)
+                    if not removed.is_empty:
+                        res.cut = removed if res.cut is None else res.cut.union(removed)
+                    stock = stock.difference(swept)
+                    if isinstance(stock, MultiPolygon):
+                        # material no longer connected to the bar (a facing slug, a parted piece)
+                        # falls away; keep the component that still reaches the modeled bar end
+                        z_back = self.stock.z_back
+                        keep = [g for g in stock.geoms if g.bounds[2] >= z_back - 1e-6]
+                        dropped = [g for g in stock.geoms if g.bounds[2] < z_back - 1e-6]
+                        if dropped:
+                            res.notes.append(f"{len(dropped)} separated piece(s) removed from the model (slug/part-off)")
+                        stock = unary_union(keep) if keep else Polygon()
+                    res.removed_area += before - stock.area
+                for part in tool.parts:
                     if m.kind == "rapid" or not part.cutting:
-                        inter = swept.intersection(stock)
-                        if not inter.is_empty and inter.area > 1e-10:
-                            depth = _penetration_depth(inter, swept)
-                            if depth > self.tol:
-                                if not res.collision:
-                                    res.first_contact = self._first_contact(part, p0, p1, stock)
-                                res.collision = True
-                                res.collision_part = part.name
-                                res.collision_area += inter.area
-                                res.collision_depth = max(res.collision_depth, depth)
-                    else:
-                        before = stock.area
-                        removed = stock.intersection(swept)
-                        if not removed.is_empty:
-                            res.cut = removed if res.cut is None else res.cut.union(removed)
-                        stock = stock.difference(swept)
-                        if isinstance(stock, MultiPolygon):
-                            # material no longer connected to the bar (a facing slug, a parted piece)
-                            # falls away; keep the component that still reaches the modeled bar end
-                            z_back = self.stock.z_back
-                            keep = [g for g in stock.geoms if g.bounds[2] >= z_back - 1e-6]
-                            dropped = [g for g in stock.geoms if g.bounds[2] < z_back - 1e-6]
-                            if dropped:
-                                res.notes.append(f"{len(dropped)} separated piece(s) removed from the model (slug/part-off)")
-                            stock = unary_union(keep) if keep else Polygon()
-                        res.removed_area += before - stock.area
+                        self._check_contact(res, part, cutters, p0, p1, uncut, stock)
             if m.kind == "feed" and res.removed_area <= 1e-10:
                 res.notes.append("air cut (no material removed)")
             if m.kind in ("feed", "arc") and m.spindle == "stop":
@@ -257,14 +286,52 @@ class TurningSimulator:
             results.append(res)
         return SimResult(moves=results, final_stock=stock, initial_stock=self.stock.polygon, tolerance=self.tol)
 
-    def _first_contact(self, part: ConvexPart, p0, p1, stock: Polygon) -> tuple[float, float]:
-        """Bisection along the move for the first parameter where the part touches stock."""
+    def _check_contact(self, res: MoveResult, part: ConvexPart, cutters: list[ConvexPart],
+                       p0: tuple[float, float], p1: tuple[float, float], before: Polygon, after: Polygon) -> None:
+        """Record a collision if a part that must not cut meets the bar on this segment.
+
+        `before` is the bar as the segment found it and `after` what the inserts leave of it. The part
+        must miss what they leave, and also material they remove if it gets there before they do. A part
+        that follows its own cut only ever meets the first."""
+        swept = _sweep(part, p0, p1)
+        remaining = self._contact(swept.intersection(after), swept)
+        early = None
+        gone = swept.intersection(before).difference(after) if cutters else Polygon()
+        if gone.area > 1e-10:  # the part crosses material this segment removes: did it get there first?
+            ahead = _ahead_sweep(part, cutters, p0, p1)
+            early = self._contact(gone.intersection(ahead), ahead)
+        hits = [hit for hit in (remaining, early) if hit]
+        if not hits:
+            return
+        if not res.collision:
+            if early:
+                met = unary_union([material for material, _ in hits])
+                res.first_contact = self._first_contact(part, p0, p1, met, swept=True)
+            else:
+                res.first_contact = self._first_contact(part, p0, p1, after)
+        res.collision = True
+        res.collision_part = part.name
+        res.collision_area += sum(material.area for material, _ in hits)
+        res.collision_depth = max(res.collision_depth, *(depth for _, depth in hits))
+
+    def _contact(self, material, tool_area) -> tuple | None:
+        """(material, depth) if a tool area is into this bar material deeper than the contact tolerance."""
+        if material.is_empty or material.area <= 1e-10:
+            return None
+        depth = _penetration_depth(material, tool_area)
+        return (material, depth) if depth > self.tol else None
+
+    def _first_contact(self, part: ConvexPart, p0, p1, stock: Polygon, swept: bool = False) -> tuple[float, float]:
+        """Bisection along the move for the first parameter where the part touches stock. With swept=True
+        it tests all the part has covered up to that parameter, which also finds material that the part
+        is clear of again by the end of the move."""
         lo, hi = 0.0, 1.0
 
+        def point(t: float) -> tuple[float, float]:
+            return (p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t)
+
         def touches(t: float) -> bool:
-            z = p0[0] + (p1[0] - p0[0]) * t
-            r = p0[1] + (p1[1] - p0[1]) * t
-            poly = part.polygon_at(z, r)
+            poly = _sweep(part, p0, point(t)) if swept else part.polygon_at(*point(t))
             inter = poly.intersection(stock)
             return (not inter.is_empty) and _penetration_depth(inter, poly) > self.tol
 
@@ -276,8 +343,7 @@ class TurningSimulator:
                 hi = mid
             else:
                 lo = mid
-        t = hi
-        return (p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t)
+        return point(hi)
 
 
 # ----------------------------------------------------------------------------- comparison
