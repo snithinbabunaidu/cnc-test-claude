@@ -18,6 +18,19 @@ T words (FANUC and Star gang formats), M codes from the machine profile (Star SV
 Not modeled (reported UNSUPPORTED, blocks release): G32/G92 threading, G72-G76 cycles, G90/G94 single cycles,
 G54-G59, macros/variables, subprograms M98, G50 X/Z coordinate presets, any M code absent from the profile.
 
+Every word on a line the control runs must also be one the interpreter reads, because the control may act
+on it. Anything else ends in a question:
+
+- a letter it does not read on that line (Y, C or B for example; R, I or K on a line that is not an arc);
+- a second word for one place (a second T, S, F or Z; X together with U; I or K beside R);
+- two G codes of one group on one line (G96 with G97, G98 with G99);
+- on a G71 or G70 line, anything but that cycle's own words; between its P and Q blocks, anything but
+  G00-G03, G40-G42, X/U, Z/W, F, S and arc words (so no T or M codes);
+- a block skip `/`: only the run with the skip switch off is checked.
+
+Lines after the program end are not run and are not judged. Not covered: how many M codes this control
+accepts on one line (a parameter nobody has confirmed); the check reads all of them.
+
 G71 expansion assumptions (A1-A4):
 - A1 passes parallel to Z from the cycle start point, stepping by U each pass (rapid infeed at the start Z).
 - A2 each pass feeds until it meets the allowance-offset profile, retracts 45 degrees by R, rapids back.
@@ -60,7 +73,7 @@ per axis would be missed. This is listed in the report assumptions.
 | --- | --- | --- |
 | syntax | does every line tokenize | PASS/FAIL |
 | number_format | could the control read a length or feed differently (no decimal point, unless the profile confirms calculator input) | PASS/FAIL |
-| dialect | is every G and M code modeled; behaviour not confirmed on this control; Star-specific warnings (T format) | PASS/UNKNOWN/UNSUPPORTED |
+| dialect | is every G and M code modeled and every word on a run line read; behaviour not confirmed on this control; block skip; Star-specific warnings (T format) | PASS/UNKNOWN/UNSUPPORTED |
 | allowed_codes | only the M codes that belong in this program section (no collet, C-axis, wait or subprogram codes in the HEAD1 machining section) | PASS/FAIL/UNKNOWN |
 | units_modes | G20/G21 before motion and matching the drawing; G18 stated | PASS/FAIL |
 | positions | is the start of every move known | PASS/UNKNOWN |
@@ -227,10 +240,11 @@ typed or confirmed are never changed. Positions, lengths and the material are ne
 
 `test_fault_injection.py` plants known faults one at a time in a passing program, judged against a
 profile marked verified; each must not be approved. They cover wrong shape, motion into the bar,
-cutting conditions, spindle, coolant and offsets, machine codes and a missing decimal point. A misread
-value a program read must end in a question; the same value confirmed by a person is listed as an
-expected failure, since nothing else has read the drawing. `test_drawing_checks.py` covers the drawing
-checks, `test_dxf.py` the DXF reading, checks and filling on generated files with planted mistakes,
+cutting conditions, spindle, coolant and offsets, machine codes, a missing decimal point and words the
+check does not read. A misread value a program read must end in a question; the same value confirmed by
+a person is listed as an expected failure, since nothing else has read the drawing. `test_unread_words.py`
+covers unread words on ordinary and cycle lines, `test_drawing_checks.py` the drawing checks,
+`test_dxf.py` the DXF reading, checks and filling on generated files with planted mistakes,
 `test_confirm.py` the confirm step and `test_machine_rules.py` the machine rules. Add every newly found
 miss to the fault list.
 

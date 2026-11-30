@@ -130,6 +130,19 @@ FAULTS = [
     fault("nose-compensation-on", "model_scope", subs((10, "G40", "G41"))),
     # numbers read differently by the control
     fault("decimal-point-missing", "number_format", subs((360, "Z1.0000", "Z1"))),
+    # words the check does not read, which the control may act on (test_unread_words.py: more, and cycles)
+    fault("second-tool-call-on-the-line", "dialect", subs((40, "T100", "T100 T200"))),
+    fault("second-wear-offset-on-the-line", "dialect", subs((50, "T01", "T01 T02"))),
+    fault("second-diameter-on-the-line", "dialect", subs((210, "X0.4050", "X0.4050 X0.1000"))),
+    fault("second-length-on-the-line", "dialect", subs((120, "Z-0.0300", "Z-0.0300 Z0.5000"))),
+    fault("second-surface-speed-on-the-line", "dialect", subs((150, "S200", "S200 S2000"))),
+    fault("second-feed-on-the-line", "dialect", subs((340, "F0.0023", "F0.0023 F0.0230"))),
+    fault("y-axis-move", "dialect", subs((210, "X0.4050", "X0.4050 Y0.5000"))),
+    fault("corner-radius-on-a-cut", "dialect", subs((480, "Z1.5080", "Z1.5080 R0.0200"))),
+    fault("chamfer-word-on-a-cut", "dialect", subs((480, "Z1.5080", "Z1.5080 C0.0200"))),
+    fault("travel-on-a-dwell-line", "dialect", insert_before(530, "G04 P500 Z0.5000;")),
+    fault("both-feed-modes-on-one-line", "dialect", subs((10, "G99", "G99 G98"))),
+    fault("coolant-behind-block-skip", "dialect", every("N0080 M25;", "/N0080 M25;")),
 ]
 
 

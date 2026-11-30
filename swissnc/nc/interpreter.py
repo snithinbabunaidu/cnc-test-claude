@@ -15,7 +15,10 @@ Conventions:
   UNSUPPORTED rather than guessed.
 
 Anything the interpreter does not model is emitted as an `unsupported` event and
-is never silently skipped; the verifier turns these into UNSUPPORTED results.
+is never silently skipped; the verifier turns these into UNSUPPORTED results. That
+covers single words too: on every line the control runs, a word the interpreter does
+not read (an unknown letter, a second word for one place, a code on a cycle line)
+is reported, because the control may act on it.
 """
 from __future__ import annotations
 
@@ -97,6 +100,10 @@ _KNOWN_G = {
     0.0, 1.0, 2.0, 3.0, 4.0, 18.0, 20.0, 21.0, 28.0, 40.0, 41.0, 42.0, 50.0,
     70.0, 71.0, 80.0, 96.0, 97.0, 98.0, 99.0,
 }
+# Codes that cannot both apply to one line. Which of two the control would use is not confirmed.
+_G_GROUPS = ((0.0, 1.0, 2.0, 3.0), (4.0, 28.0, 50.0, 70.0, 71.0), (20.0, 21.0), (40.0, 41.0, 42.0),
+             (96.0, 97.0), (98.0, 99.0))
+_PROFILE_G = (0.0, 1.0, 2.0, 3.0, 40.0, 41.0, 42.0)  # read between the P and Q blocks of G71 and G70
 
 
 _GENERIC_M = {
@@ -145,11 +152,70 @@ class Interpreter:
             moved = True
         return x, z, moved
 
+    @staticmethod
+    def _arc_places(blk: Block, motion: str | None) -> tuple[str, ...]:
+        """The words that shape an arc: R, or else I and K. On any other line they would mean something else."""
+        if motion not in ("G02", "G03") or not any(blk.has(letter) for letter in "XZUW"):
+            return ()
+        return ("R",) if blk.has("R") else ("I", "K")
+
+    @staticmethod
+    def _audit(blk: Block, places: tuple[str, ...], g_read: tuple[float, ...] | None = None,
+               m_read: bool = True, where: str = "") -> list[Motion]:
+        """Events for what a line the control runs says and the check does not read, so it cannot pass.
+        Each entry of `places` takes one word ("XU": an X or a U). G and M words may repeat; where only some
+        G codes, or no M codes, are read, `g_read` and `m_read` say so."""
+        events: list[Motion] = []
+        if blk.block_skip:
+            events.append(Motion("uncertain", blk, note=(
+                "block skip '/': checked only as the program runs with the skip switch off")))
+        taken: dict[str, str] = {}
+        for word in blk.words:
+            name = f"{word.letter}{word.raw}"
+            if word.letter == "G":
+                read = g_read is None or word.value in g_read
+            elif word.letter == "M":
+                read = m_read
+            else:
+                place = next((p for p in places if word.letter in p), None)
+                if place in taken:
+                    events.append(Motion("unsupported", blk, note=(
+                        f"{name} is not read by the check: it already took {taken[place]} on this line")))
+                    continue
+                read = place is not None
+                if read:
+                    taken[place] = name
+            if not read:
+                events.append(Motion("unsupported", blk, note=f"{name}{where} is not read by the check"))
+        for group in _G_GROUPS:
+            together = sorted({g for g in blk.g_codes() if g in group})
+            if len(together) > 1:
+                codes = " and ".join(f"G{g:g}" for g in together)
+                events.append(Motion("unsupported", blk, note=(
+                    f"{codes} on one line: which one the control uses is not confirmed")))
+        return events
+
+    def _audit_profile(self, pblocks: list[Block]) -> list[Motion]:
+        """_audit for the blocks of a cycle's profile, once each although G71 and G70 both run them."""
+        events: list[Motion] = []
+        motion = "G01"
+        for b in pblocks:
+            for g in b.g_codes():
+                motion = _MOTION_G.get(g, motion)
+            if b.line_no in self._audited_profile:
+                continue
+            self._audited_profile.add(b.line_no)
+            # F and S: G71 ignores them between P and Q, as the control does; G70 reads them
+            events += self._audit(b, ("XU", "ZW", "F", "S") + self._arc_places(b, motion), g_read=_PROFILE_G,
+                                  m_read=False, where=" inside a G70/G71 profile")
+        return events
+
     # ------------------------------------------------------------------ main
     def run(self, prog: Program) -> InterpretResult:
         st = ModalState()
         out: list[Motion] = []
         notes: list[str] = []
+        self._audited_profile: set[int] = set()  # line numbers
         # Where are the axes when the program starts? Only the setup record can say.
         start = self.machine.get("initial_position_work_coords")
         if start:
@@ -167,8 +233,6 @@ class Interpreter:
             i += 1
             if blk.is_percent or (not blk.words and blk.seq is None):
                 continue
-            if blk.block_skip:
-                out.append(Motion("note", blk, note="block skip '/' present; executed as if skip is OFF"))
             gcodes = blk.g_codes()
             mcodes = blk.m_codes()
 
@@ -193,6 +257,14 @@ class Interpreter:
             for g in gcodes:
                 if g not in _KNOWN_G:
                     out.append(Motion("unsupported", blk, note=f"G{g:g} not modeled"))
+                st.motion = _MOTION_G.get(g, st.motion)  # also on a G04 or G28 line
+            if 4.0 in gcodes:
+                places = ("T", "S", "F", "XUP")  # X, U or P is the dwell time
+            else:
+                places = ("T", "S", "F", "XU", "ZW")
+                if 28.0 not in gcodes:
+                    places += self._arc_places(blk, st.motion)
+            out.extend(self._audit(blk, places))  # before this line's events: the last of them carries the state
             if 20.0 in gcodes:
                 st.units = "inch"
             if 21.0 in gcodes:
@@ -211,9 +283,9 @@ class Interpreter:
                 if blk.has("S"):
                     st.s_clamp_rpm = blk.get("S").value
                     out.append(Motion("spindle", blk, s_clamp_rpm=st.s_clamp_rpm, note="G50 max rpm clamp"))
-                elif blk.has("X") or blk.has("Z"):
+                if any(blk.has(letter) for letter in "XZUW"):
                     out.append(Motion("unsupported", blk, note="G50 coordinate system preset with X/Z not modeled"))
-                else:
+                elif not blk.has("S"):
                     out.append(Motion("unsupported", blk, note="G50 without S/X/Z"))
             if 96.0 in gcodes:
                 st.css = True
@@ -316,12 +388,6 @@ class Interpreter:
                 continue
 
             # ---- motion
-            motion_g = None
-            for g in gcodes:
-                if g in _MOTION_G:
-                    motion_g = _MOTION_G[g]
-            if motion_g:
-                st.motion = motion_g
             x, z, moved = self._target(blk, st)
             if moved:
                 start = self._pos(st)
@@ -414,10 +480,7 @@ class Interpreter:
         notes: list[str] = []
         for b in pblocks:
             for g in b.g_codes():
-                if g in _MOTION_G:
-                    motion = _MOTION_G[g]
-                elif g not in (41.0, 42.0, 40.0):
-                    notes.append(f"{b.label}: G{g:g} inside P-Q profile not modeled")
+                motion = _MOTION_G.get(g, motion)
             if b.has("X"):
                 x = b.get("X").value
             if b.has("U") and x is not None:
@@ -449,30 +512,32 @@ class Interpreter:
              installed on the control is a separate UNKNOWN unless the machine profile says so.
         """
         b1 = prog.blocks[idx]
-        ev: list[Motion] = []
+        ev = self._audit(b1, ("U", "R"), g_read=(71.0,), m_read=False, where=" on a G71 line")
         if idx + 1 >= len(prog.blocks):
-            return 0, [Motion("unsupported", b1, note="G71 first block at end of program")], st
+            return 0, ev + [Motion("unsupported", b1, note="G71 first block at end of program")], st
         b2 = prog.blocks[idx + 1]
         if 71.0 not in b2.g_codes():
-            return 0, [Motion("unsupported", b1,
-                              note="G71 second block (P/Q) missing; single-block G71 format not modeled")], st
+            return 0, ev + [Motion("unsupported", b1,
+                                   note="G71 second block (P/Q) missing; single-block G71 format not modeled")], st
+        ev += self._audit(b2, ("P", "Q", "U", "W", "F"), g_read=(71.0,), m_read=False, where=" on a G71 line")
         depth = b1.get("U").value if b1.has("U") else None
         retract = b1.get("R").value if b1.has("R") else 0.0
         allow_x = b2.get("U").value if b2.has("U") else 0.0
         allow_z = b2.get("W").value if b2.has("W") else 0.0
         feed = b2.get("F").value if b2.has("F") else st.feed
         if depth is None or depth <= 0:
-            return 1, [Motion("unsupported", b1, note="G71 depth U missing or non-positive")], st
+            return 1, ev + [Motion("unsupported", b1, note="G71 depth U missing or non-positive")], st
         if st.x_dia is None or st.z is None:
-            return 1, [Motion("unsupported", b1, note="G71 with unknown cycle start position")], st
+            return 1, ev + [Motion("unsupported", b1, note="G71 with unknown cycle start position")], st
         pblocks, err = self._profile_blocks(prog, b2)
         if err:
-            return 1, [Motion("unsupported", b2, note=f"G71 {err}")], st
+            return 1, ev + [Motion("unsupported", b2, note=f"G71 {err}")], st
+        ev += self._audit_profile(pblocks)
         pts, notes = self._trace_profile(pblocks, st)
         for n in notes:
             ev.append(Motion("note", b2, note=n))
         if len(pts) < 2:
-            return 1, [Motion("unsupported", b2, note="G71 profile has fewer than two points")], st
+            return 1, ev + [Motion("unsupported", b2, note="G71 profile has fewer than two points")], st
         first_blk = pblocks[0]
         type2_signal = first_blk.has("X") and first_blk.has("Z")
         xs = [p[0] for p in pts]
@@ -524,7 +589,8 @@ class Interpreter:
         z_start = cz
         n_samp = max(200, int(abs(z_end - z_start) / 0.001))
         if n_samp > 20000 or (cr - r_min) / depth > 1000:
-            return 1, [Motion('unsupported', b2, note='G71 exceeds the evaluation limits (20 in span / 1,000 passes)')], st
+            return 1, ev + [Motion('unsupported', b2,
+                                   note='G71 exceeds the evaluation limits (20 in span / 1,000 passes)')], st
         zsamp = [z_start + (z_end - z_start) * k / n_samp for k in range(n_samp + 1)]
         rsamp = [r_at(z) for z in zsamp]
 
@@ -596,12 +662,13 @@ class Interpreter:
         return 1, ev, st
 
     def _g70(self, prog: Program, blk: Block, st: ModalState) -> tuple[list[Motion], ModalState]:
-        ev: list[Motion] = []
+        ev = self._audit(blk, ("P", "Q"), g_read=(70.0,), m_read=False, where=" on a G70 line")
         pblocks, err = self._profile_blocks(prog, blk)
         if err:
-            return [Motion("unsupported", blk, note=f"G70 {err}")], st
+            return ev + [Motion("unsupported", blk, note=f"G70 {err}")], st
+        ev += self._audit_profile(pblocks)
         if st.x_dia is None or st.z is None:
-            return [Motion("unsupported", blk, note="G70 with unknown start position")], st
+            return ev + [Motion("unsupported", blk, note="G70 with unknown start position")], st
         cx, cz = st.x_dia, st.z
         sub = replace(st)
         x, z = sub.x_dia, sub.z
@@ -622,8 +689,6 @@ class Interpreter:
                     sub.comp = "G42"
                 elif g == 40.0:
                     sub.comp = "G40"
-                else:
-                    ev.append(Motion("unsupported", b, note=f"G{g:g} inside G70 profile not modeled"))
             if b.has("F"):
                 sub.feed = b.get("F").value
             if b.has("S"):

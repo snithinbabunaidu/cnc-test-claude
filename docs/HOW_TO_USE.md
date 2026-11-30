@@ -103,6 +103,10 @@ real files as a trial, and report anything it gets wrong or cannot read.
    and collisions are checked.
 2. Start the job and read the checks the same way. Block numbers point at the offending lines.
 
+An audit asks a question about every word SwissNC does not read on a line the machine runs (for example
+a second T word on one line, a Y move, or an M code on a G70 line), and about every block skip `/`,
+because it only checks the run with the skip switch off. The full list is in `VERIFICATION_MODEL.md`.
+
 Command line alternative:
 
 ```bash
@@ -128,7 +132,8 @@ does.
 - guide bushing and collet;
 - every tool the program calls: station, wear offset, the setup record's tool, and where the program
   differs from that record. A T word the check did not read (a second one on a line, one on a cycle
-  line or after the program end) is listed as a warning: the verdict does not cover it;
+  line or after the program end) is listed as a warning. On a line the machine runs it also makes the
+  verdict a question;
 - work zero, and the position the check assumed the axes start from;
 - what the check does not cover, and boxes to sign.
 
