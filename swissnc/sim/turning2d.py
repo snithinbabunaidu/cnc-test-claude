@@ -109,6 +109,7 @@ class MoveResult:
     collision_area: float = 0.0
     collision_depth: float = 0.0  # max penetration (approx, inches)
     first_contact: tuple[float, float] | None = None  # (z, r) of programmed point at first contact
+    possible_contact: str | None = None  # part that could touch the bar if a path_unconfirmed move is not straight
     notes: list[str] = field(default_factory=list)
     stock_after: Polygon | None = None
     cut: object = None  # (Multi)Polygon of material the cutting edge removed on this move
@@ -203,6 +204,19 @@ class TurningSimulator:
             return self.tools[m.tool]
         return self.default_tool
 
+    def _contact_off_straight_path(self, tool: ToolEnvelope, p0, p1, stock: Polygon) -> str | None:
+        """The tool part that could touch stock if each axis runs on its own from p0 to p1 (z, r), or None.
+
+        Neither axis runs backwards, so the programmed point stays inside the rectangle between the two
+        ends; at unknown axis speeds it may pass through any of it."""
+        corners = [(z, r) for z in (p0[0], p1[0]) for r in (p0[1], p1[1])]
+        for part in tool.parts:
+            area = unary_union([part.polygon_at(*c) for c in corners]).convex_hull
+            inter = area.intersection(stock)
+            if not inter.is_empty and inter.area > 1e-10 and _penetration_depth(inter, area) > self.tol:
+                return part.name
+        return None
+
     def run(self, motions: list[Motion]) -> SimResult:
         stock = self.stock.polygon
         results: list[MoveResult] = []
@@ -254,6 +268,8 @@ class TurningSimulator:
                 res.notes.append("feed move with spindle stopped")
             if self.keep_history:
                 res.stock_after = stock
+            if m.path_unconfirmed and not res.collision:
+                res.possible_contact = self._contact_off_straight_path(tool, res.start, res.end, stock)
             results.append(res)
         return SimResult(moves=results, final_stock=stock, initial_stock=self.stock.polygon, tolerance=self.tol)
 

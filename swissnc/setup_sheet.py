@@ -303,7 +303,7 @@ def _zero_section(run: InterpretResult | None, view: dict, profile: _Profile, mo
     if run and any(m.kind == "ref_return" for m in run.motions):
         home = view.get("reference_position_work_coords")
         items.append(profile.item("Position after G28", home and _position(home),
-                                  "setup record; assumed by the check"))
+                                  "setup record; assumed by the check for the axes a G28 block names"))
     return items
 
 

@@ -10,6 +10,8 @@ or reputable secondary source; LOW = forum or inference. Everything MEDIUM or LO
 | Power-on modal state | G40, G97, G99 (FPM=0), G18 via parameter 3402 | FANUC B-63524EN/01 p.64, B-63530EN/02 parameter 3402 | HIGH |
 | Rapid interpolation | parameter 1401#1 LRP: 0 per-axis, 1 linear | FANUC B-63530EN/02 | HIGH that the parameter exists; UNKNOWN value on this machine |
 | G28 behavior | intermediate point then reference; `G28 U0 W0` = from current position | FANUC B-63524EN/01 pp.120-121 | HIGH |
+| G28 axes | only the axes named in the block return | FANUC 0i-D manuals, which describe G28 axis by axis: B-64304EN-2/01 p.136 caution 8 (specified and un-specified axes), B-64303EN-1/02 p.484 | MEDIUM (sibling control, no single sentence states it) |
+| G28 path | to the intermediate point as G00 (1401#1); on to the reference straight only if 1401#1 = 1 and 1015#4 (ZRL) = 1, else each axis on its own | FANUC B-63530EN/02 parameter 1015 p.47, 1401 p.66; 0i-D B-64303EN-1/02 section 4.3 pp.327-328 | HIGH that the parameters exist; UNKNOWN values on this machine |
 | G71 two-block format, Type I/II rules | first P block with X only = Type I; X and Z = Type II; Z must be monotonic; up to 10 pockets | FANUC B-63524EN/01 pp.192-195 | HIGH |
 | G71 Type II availability | option "Multiple repetitive cycle II" exists on 16i/18i | FANUC B-63524EN/01 p.206 | UNKNOWN whether installed |
 | G50 S clamp only effective in G96 | | Star SV-20 manual p.173; FANUC p.143 | HIGH |

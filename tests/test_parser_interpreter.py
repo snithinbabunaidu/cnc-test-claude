@@ -1,3 +1,5 @@
+import pytest
+
 from swissnc.nc.parser import parse_program
 from swissnc.nc.interpreter import Interpreter
 
@@ -29,6 +31,22 @@ def test_g28_makes_position_unknown():
     r = run("N10 G20;\nN20 G28 U0 W0;\nN30 G00 X0.5 Z0.0;\n")
     mv = [m for m in r.motions if m.is_move()][0]
     assert mv.start is None
+
+
+@pytest.mark.parametrize("words, ends_at, passes", [
+    ("U0", (0.8, 1.0), [(0.8, 1.0)]),
+    ("W0", (0.5, -0.25), [(0.5, -0.25)]),
+    ("X0.3", (0.8, 1.0), [(0.3, 1.0), (0.8, 1.0)]),
+    ("U-0.2 W0.5", (0.8, -0.25), [(0.3, 1.5), (0.8, -0.25)]),
+    ("", (0.5, 1.0), []),  # G28 alone: nothing is known to move
+    ("H0", (0.5, 1.0), []),  # another axis
+])
+def test_g28_moves_only_the_named_axes(words, ends_at, passes):
+    machine = {"initial_position_work_coords": {"x_dia": 0.5, "z": 1.0},
+               "reference_position_work_coords": {"x_dia": 0.8, "z": -0.25}}
+    r = run(f"N10 G20;\nN20 G28 {words};\n", machine)
+    assert (r.final_state.x_dia, r.final_state.z) == ends_at
+    assert [m.end for m in r.motions if m.is_move()] == passes
 
 
 def test_unsupported_codes_are_reported_not_skipped():

@@ -27,7 +27,8 @@ emits or what the verifier is allowed to claim. Answers go into `machines/star_s
 
 ## Decides what the verifier may claim
 
-12. FANUC parameter 1401#1 (linear vs per-axis rapid) and whether G71 Type II is installed.
+12. FANUC parameter 1401#1 (linear vs per-axis rapid), parameter 1015#4 (the same choice for the return
+    stretch of G28) and whether G71 Type II is installed.
 13. Reference position and safe start position in work coordinates for this setup.
 14. Qualified cutting data: the SFM and feed ranges you consider proven for 440C in the actual condition.
 15. The CTO's proven program for this part with its setup sheet and a first-article inspection, so the two
