@@ -99,11 +99,22 @@ def check_rapid_collisions(sim: SimResult) -> CheckResult:
                 f"first contact at Z{z:.4f} X{2 * r:.4f} (dia); move from X{mv.start[1] * 2:.4f} Z{mv.start[0]:.4f} "
                 f"to X{mv.end[1] * 2:.4f} Z{mv.end[0]:.4f}"),
             depth=mv.collision_depth, first_contact_z=z, first_contact_x_dia=2 * r))
-    st = Status.FAIL if findings else Status.PASS
+    collided = len(findings)
+    possible = [mv for mv in sim.moves if mv.possible_contact]
+    for mv in possible:
+        findings.append(_f(mv.motion, (
+            f"G28 returns X and Z together and the {mv.possible_contact} could hit the stock unless the control "
+            "moves them in a straight line, which is not confirmed (FANUC parameters 1401#1 and 1015#4). "
+            "Return one axis per block, or confirm the path on the machine")))
+    st = Status.FAIL if collided else Status.UNKNOWN if possible else Status.PASS
+    summary = (f"{collided} colliding move(s)" if collided else
+               f"{len(possible)} move(s) could hit stock, depending on the path the control takes" if possible else
+               "no rapid or holder contact with modeled stock")
     return CheckResult(id="collision", title="Rapid moves and tool body versus stock", status=st,
-                       summary=(f"{len(findings)} colliding move(s)" if findings else "no rapid or holder contact with modeled stock"),
+                       summary=summary,
                        findings=findings,
                        assumptions=["straight-line interpolation of rapids (non-linear rapid also checked when profile sets rapid_mode)",
+                                    "where a G28 return moves X and Z to the reference, every path with each axis running on its own is checked too",
                                     f"contact tolerance {sim.tolerance} in",
                                     "tool envelopes from the setup record; stock as an ideal cylinder at its largest allowed diameter"])
 
@@ -114,10 +125,13 @@ def check_unknown_positions(res: InterpretResult) -> CheckResult:
         if m.is_move() and m.start is None:
             findings.append(_f(m, "move from an unknown position (after G28 or at program start): path not verifiable", "error"))
         if m.kind == "ref_return":
-            findings.append(_f(m, "reference return path depends on current position and machine reference; verify clearance on the machine", "warning"))
+            if m.unchecked:
+                findings.append(_f(m, f"G28 path cannot be checked: {m.unchecked}", "error"))
+            else:
+                findings.append(_f(m, "reference return path depends on current position and machine reference; verify clearance on the machine", "warning"))
     st = Status.UNKNOWN if any(f.severity == "error" for f in findings) else Status.PASS
     return CheckResult(id="positions", title="Position knowledge along the program", status=st,
-                       summary="all move start points known" if st == Status.PASS else "some paths start from unknown positions",
+                       summary="all move start points known" if st == Status.PASS else "some paths cannot be checked",
                        findings=findings, assumptions=list(res.notes))
 
 

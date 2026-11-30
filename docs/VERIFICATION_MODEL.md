@@ -44,10 +44,21 @@ G71 expansion assumptions (A1-A4):
 
 M98 and M99 (subprogram call and return) are not modeled and are reported UNSUPPORTED.
 
-G28: the path goes to the intermediate point then to machine reference. The verifier can only place the tool
-afterwards if the setup record gives the reference position in work coordinates (`reference_position_work_coords`),
-and it labels that as an assumption. Programs we generate start from that position; foreign programs start
-from UNKNOWN unless the caller asserts otherwise.
+G28 (reference return): only the axes the block names move. X/Z give the intermediate point in work
+coordinates, U/W give it as a distance from the current position. The named axes rapid to it and on to the
+machine reference, and both stretches are collision-checked as rapids. The verifier knows where the
+reference is only from the setup record (`reference_position_work_coords`), and labels that as an assumption.
+A G28 ends in a question that names the block when:
+
+- the position before it is not known (an audited program that starts with G28, for example), or the setup
+  record gives no reference position;
+- it names no axis (`G28` alone): what the control then moves is not confirmed;
+- X and Z move together on the stretch to the reference and the tool could hit the bar if each axis ran on
+  its own. This control keeps that stretch straight only with parameters 1401#1 and 1015#4 both 1, which the
+  profile does not record. One axis per block (`G28 U0;` then `G28 W0;`) has only one path.
+
+Programs we generate start from the reference position; foreign programs start from UNKNOWN unless the
+caller asserts otherwise.
 
 Rapid interpolation: straight-line. FANUC parameter 1401#1 (LRP) decides linear vs per-axis motion on the real
 control. A per-axis model is a planned addition; until then a rapid that is clear in a straight line but not
@@ -76,11 +87,11 @@ per axis would be missed. This is listed in the report assumptions.
 | dialect | is every G and M code modeled and every word on a run line read; behaviour not confirmed on this control; block skip; Star-specific warnings (T format) | PASS/UNKNOWN/UNSUPPORTED |
 | allowed_codes | only the M codes that belong in this program section (no collet, C-axis, wait or subprogram codes in the HEAD1 machining section) | PASS/FAIL/UNKNOWN |
 | units_modes | G20/G21 before motion and matching the drawing; G18 stated | PASS/FAIL |
-| positions | is the start of every move known | PASS/UNKNOWN |
+| positions | is the start of every move known, and can every G28 path be followed | PASS/UNKNOWN |
 | spindle_feed | spindle running, feed and speed present, clamp within the machine maximum, plausible feed magnitudes | PASS/FAIL |
 | machine_state | while cutting: spindle direction for the tool, coolant on, the tool's own wear offset applied | PASS/FAIL/UNKNOWN |
 | cutting_limits | per cutting move: feed per rev and surface speed inside the material limits, G96 clamped, G99, radial and axial depth held over 0.020 in within the setup limits | PASS/FAIL/UNKNOWN |
-| collision | any rapid, or any holder in any move, touching the largest allowed stock, with first-contact coordinates | PASS/FAIL |
+| collision | any rapid, or any holder in any move, touching the largest allowed stock, with first-contact coordinates; a G28 return of X and Z that could touch it off the straight line | PASS/UNKNOWN/FAIL |
 | bushing_support | is the bar inside the bushing still full diameter while cutting (policy warn/strict) | PASS/WARN/FAIL |
 | profile | simulated surface vs the manifest's turned profile, per-feature tolerance; at inside corners only the nose-radius fillet is allowed as excess; shoulder locations probed above the fillet | PASS/WARN/FAIL/UNKNOWN |
 | coverage | every manifest feature realized (from the plan, or from the simulation for turned features) | PASS/FAIL/UNKNOWN |
@@ -240,10 +251,10 @@ typed or confirmed are never changed. Positions, lengths and the material are ne
 
 `test_fault_injection.py` plants known faults one at a time in a passing program, judged against a
 profile marked verified; each must not be approved. They cover wrong shape, motion into the bar,
-cutting conditions, spindle, coolant and offsets, machine codes, a missing decimal point and words the
-check does not read. A misread value a program read must end in a question; the same value confirmed by
-a person is listed as an expected failure, since nothing else has read the drawing. `test_unread_words.py`
-covers unread words on ordinary and cycle lines, `test_drawing_checks.py` the drawing checks,
+cutting conditions, spindle, coolant and offsets, machine codes, a missing decimal point, words the check
+does not read and reference returns (G28). A misread value a program read must end in a question; the same
+value confirmed by a person is listed as an expected failure, since nothing else has read the drawing.
+`test_unread_words.py` covers unread words on ordinary and cycle lines, `test_drawing_checks.py` the drawing checks,
 `test_dxf.py` the DXF reading, checks and filling on generated files with planted mistakes,
 `test_confirm.py` the confirm step and `test_machine_rules.py` the machine rules. Add every newly found
 miss to the fault list.

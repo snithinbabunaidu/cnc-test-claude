@@ -74,6 +74,8 @@ class Motion:
     expanded_from: str | None = None  # e.g. "G71 rough pass 3 of 9"
     note: str | None = None
     state: ModalState | None = None  # snapshot after this event
+    path_unconfirmed: bool = False  # a rapid on X and Z that the control may not make in a straight line
+    unchecked: str | None = None  # ref_return only: why its path could not be checked
 
     @property
     def label(self) -> str:
@@ -369,22 +371,7 @@ class Interpreter:
 
             # ---- reference return
             if 28.0 in gcodes:
-                x, z, _ = self._target(blk, st)
-                start = self._pos(st)
-                end = (x, z) if (x is not None and z is not None) else None
-                out.append(Motion("ref_return", blk, start=start, end=end,
-                                  note=("G28: path to intermediate point then machine reference; "
-                                        "reference position in work coords comes from setup")))
-                ref = self.machine.get("reference_position_work_coords")
-                if ref:
-                    st.x_dia, st.z = float(ref["x_dia"]), float(ref["z"])
-                    st.position_known = True
-                    note = f"after {blk.label} G28 the position is taken as the setup's reference position X{st.x_dia} Z{st.z} (assumption)"
-                    if note not in notes:
-                        notes.append(note)
-                else:
-                    st.x_dia, st.z = None, None
-                    st.position_known = False
+                out.extend(self._g28(blk, st, notes))
                 continue
 
             # ---- motion
@@ -417,6 +404,57 @@ class Interpreter:
                       feed_mode=st.feed_mode, css=st.css, s_value=st.s_value, s_clamp_rpm=st.s_clamp_rpm,
                       spindle=st.spindle, tool=st.tool, offset=st.offset, coolant=st.coolant, comp=st.comp,
                       expanded_from=expanded_from, note=note)
+
+    def _g28(self, blk: Block, st: ModalState, notes: list[str]) -> list[Motion]:
+        """G28: each axis the block names rapids to the intermediate point the block gives and then to the
+        machine reference. An axis it does not name stays where it is (FANUC). Moves `st` there.
+
+        Both stretches are emitted as rapid moves, so they are checked like any other rapid. The second
+        one is marked `path_unconfirmed` when it moves X and Z: this control keeps it straight only with
+        parameters 1401#1 and 1015#4 both 1, which nobody has confirmed. Where the path cannot be known,
+        the ref_return event says why."""
+        named_x = blk.has("X") or blk.has("U")
+        named_z = blk.has("Z") or blk.has("W")
+        ref = self.machine.get("reference_position_work_coords")
+        start = self._pos(st)
+        x, z, _ = self._target(blk, st)  # the intermediate point; an unnamed axis keeps its value
+        via = None if x is None or z is None else (x, z)
+        end_x = (float(ref["x_dia"]) if ref else None) if named_x else x
+        end_z = (float(ref["z"]) if ref else None) if named_z else z
+        home = None if end_x is None or end_z is None else (end_x, end_z)
+        unchecked = None
+        if named_x or named_z:
+            if start is None:
+                unchecked = "the position before this block is not known"
+            elif not ref:
+                unchecked = "the setup record gives no reference position in work coordinates"
+        events = [Motion("ref_return", blk, start=start, end=via, unchecked=unchecked,
+                         note=("G28: path to intermediate point then machine reference; "
+                               "reference position in work coords comes from setup"))]
+        if not (named_x or named_z) and not any(blk.has(letter) for letter in "YVCHABE"):
+            events.append(Motion("uncertain", blk, note=(
+                "G28 names no axis (X, U, Z or W): what this control then moves is not confirmed")))
+        for begin, finish, stretch, on_to_reference in ((start, via, "G28 to the intermediate point", False),
+                                                        (via, home, "G28 on to the reference position", True)):
+            if begin is None or finish is None or begin == finish:
+                continue
+            st.x_dia, st.z = finish
+            move = self._mk("rapid", blk, begin, finish, st, expanded_from=stretch)
+            move.path_unconfirmed = on_to_reference and begin[0] != finish[0] and begin[1] != finish[1]
+            move.state = replace(st)
+            events.append(move)
+        st.x_dia, st.z = end_x, end_z
+        st.position_known = home is not None
+        if ref and (named_x or named_z):
+            if named_x and named_z:
+                taken = f"the position is taken as the setup's reference position X{end_x} Z{end_z}"
+            else:
+                axis, value = ("X", end_x) if named_x else ("Z", end_z)
+                taken = f"{axis} is taken as the setup's reference position {axis}{value}"
+            note = f"after {blk.label} G28 {taken} (assumption)"
+            if note not in notes:
+                notes.append(note)
+        return events
 
     def _arc(self, blk: Block, start, end, st: ModalState) -> Motion:
         cw = st.motion == "G02"

@@ -143,6 +143,11 @@ FAULTS = [
     fault("travel-on-a-dwell-line", "dialect", insert_before(530, "G04 P500 Z0.5000;")),
     fault("both-feed-modes-on-one-line", "dialect", subs((10, "G99", "G99 G98"))),
     fault("coolant-behind-block-skip", "dialect", every("N0080 M25;", "/N0080 M25;")),
+    # G28 returns only the axes it names, so here Z stays at the far end and the next move runs into the bar
+    fault("g28-leaves-an-axis-where-it-is", "collision",
+          insert_before(510, "N0502 G28 U0;", "N0504 G00 X0.2000;", "N0506 G00 X0.4550;")),
+    fault("g28-goes-through-the-bar", "collision", insert_before(510, "N0502 G28 U-0.3550 W0;")),
+    fault("g28-names-no-axis", "dialect", insert_before(510, "N0502 G28;")),
 ]
 
 
@@ -171,6 +176,55 @@ def test_freshly_generated_program_is_go_on_a_verified_machine(verified_machine)
     setup = verified_machine["setups"]["default"]
     nc, _ = post_process(default_plan(manifest, verified_machine, setup), verified_machine, setup)
     report = verify(nc, verified_machine, manifest)
+    assert report.verdict == "GO", report.verdict_reasons
+
+
+# --------------------------------------------------------------------------- reference return (G28)
+@pytest.mark.parametrize("n, blocks", [
+    (20, ["N0015 G28 U0 W0;"]),  # at the start, from the reference position itself
+    (510, ["N0502 G28 U0 W0;"]),  # clear of the bar, both axes at once
+    (510, ["N0502 G28 U0;", "N0504 G28 W0;"]),
+], ids=["at-the-start", "both-axes", "one-axis-per-block"])
+def test_a_clear_reference_return_is_still_go(verified_machine, n, blocks):
+    report = verify(insert_before(n, *blocks)(BASE), verified_machine)
+    assert report.verdict == "GO", report.verdict_reasons
+
+
+def test_g28_from_an_unknown_position_is_a_question_that_names_the_block(verified_machine):
+    nc = insert_before(20, "N0015 G28 U0 W0;")(BASE)
+    report = verify_program(nc, load_manifest(), machine_override=verified_machine)  # as an audited program
+    assert report.verdict == "QUESTION", report.verdict_reasons
+    assert report.verdict_reasons == ["N0015: G28 path cannot be checked: the position before this block is not known"]
+
+
+def test_g28_without_a_reference_position_is_a_question_that_names_the_block(verified_machine):
+    setup = verified_machine["setups"]["default"]
+    setup["initial_position_work_coords"] = setup.pop("reference_position_work_coords")
+    assert verify_program(BASE, load_manifest(), machine_override=verified_machine).verdict == "GO"
+    nc = insert_before(540, "N0535 G28 U0 W0;")(BASE)  # the last move: nothing after it depends on the position
+    report = verify_program(nc, load_manifest(), machine_override=verified_machine)
+    assert report.verdict == "QUESTION", report.verdict_reasons
+    assert report.verdict_reasons == ["N0535: G28 path cannot be checked: the setup record gives no reference "
+                                      "position in work coordinates"]
+
+
+def test_a_two_axis_g28_that_could_hit_the_bar_is_a_question(verified_machine):
+    """With the reference behind the shoulder, a straight return passes over it. One axis at a time, which
+    this control may do on a G28, the tool can run into it."""
+    setup = verified_machine["setups"]["default"]
+    setup["initial_position_work_coords"] = setup["reference_position_work_coords"]
+    setup["reference_position_work_coords"] = {"x_dia": 0.8, "z": 2.0}
+    down = ["N0502 G00 Z0.5000;", "N0504 G00 X0.2000;"]  # onto the small diameter, in front of the shoulder
+
+    def judge(*blocks):
+        nc = insert_before(510, *down, *blocks)(BASE)
+        return verify_program(nc, load_manifest(), machine_override=verified_machine)
+
+    report = judge("N0506 G28 U0 W0;")
+    assert report.verdict == "QUESTION", report.verdict_reasons
+    assert report.by_id("collision").status == Status.UNKNOWN
+    assert [f.block for f in report.by_id("collision").findings] == ["N0506"]
+    report = judge("N0506 G28 U0;", "N0508 G28 W0;")  # clear in X first: each block has one path
     assert report.verdict == "GO", report.verdict_reasons
 
 
